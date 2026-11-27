@@ -6,12 +6,14 @@
 
   형태     quad (네 발, 관절 18, 사람 정답 trainset/quad_v1 + 합성 synth_quad)
            wing (날개형, 날개 하나 기준 관절 5, 합성 synth_wing 만. 사람 정답은 아직 없다)
+           fin  (지느러미형, 머리 · 몸 셋 · 꼬리 관절 5, 합성 synth_fin 만. 2026-11-27)
   학습     걸음마다 형태를 번갈아 한 묶음씩. 입력 · 늘리기 · 히트맵은 quad_model.py 와 같다
   저장     models/<형태>_<tag>.pth 를 형태마다 하나씩, quad_model.py 의 Net 과 같은 꼴로 (등뼈대는 같은 값이 들어간다)
            → 네 발은 지금 시험 그대로: python train/quad_model.py test --tag <tag>
 
     python train/multi_model.py train --forms quad,wing --synth 5000 --tag m1     (같이 쓰기)
     python train/multi_model.py train --forms wing --synth 5000 --tag w1          (날개만 따로: 견줄 것. 네 발만 따로는 quad_model 의 v2)
+    python train/multi_model.py train --forms wing,fin --synth 5000 --tag wf1     (날개형 · 지느러미형을 같이)
     python train/multi_model.py train --forms quad,wing --dry                     (몇 장만 넣어 끝까지 도는지 확인, 학습 아님)
     더 줄 수 있는 것: --epochs 60  --seed 0  --rot 25 (돌리기 ±도)  --arch r50 --init ap10k  --workers 0
 """
@@ -31,6 +33,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "train"))
 import quad_model as Q  # noqa: E402
 import synth_quad  # noqa: E402
+import synth_fin  # noqa: E402
 import synth_wing  # noqa: E402
 
 IN, DEV, arg = Q.IN, Q.DEV, Q.arg
@@ -41,6 +44,7 @@ IN, DEV, arg = Q.IN, Q.DEV, Q.arg
 FORMS = {
     "quad": {"order": synth_quad.ORDER, "gen": synth_quad.generate, "real": ROOT / "trainset/quad_v1", "reduce": None},
     "wing": {"order": synth_wing.ORDER, "gen": synth_wing.generate, "real": None, "reduce": synth_wing.pick_one},
+    "fin": {"order": synth_fin.ORDER, "gen": synth_fin.generate, "real": None, "reduce": None},      # 지느러미형 (2026-11-27): 관절 5, 합성만
 }
 
 
