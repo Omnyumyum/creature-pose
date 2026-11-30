@@ -8,6 +8,8 @@
     work/venv/Scripts/python tools/form_labeler.py --form finned                                              (시험 세트)
     work/venv/Scripts/python tools/form_labeler.py --form finned --qd fish,whale,shark,dolphin --per 60       (데이터셋, 종류마다 60장)
     work/venv/Scripts/python tools/form_labeler.py --form finned --qd fish --per 60 --draft f1_s1             (모델 models/fin_f1_s1.pth 의 답을 초안으로)
+    work/venv/Scripts/python tools/form_labeler.py --form finned --qd fish,whale --per 60 --skip 60           (여럿이 나눠 표시: 종류마다 앞의 60장을 건너뛰고 다음 60장)
+    나눠 표시하는 법은 docs/labeling.md
     → http://127.0.0.1:<포트>/   (포트는 형태와 쓰임마다 다르다. 시작할 때 찍어 준다)
 
 사람이 놓는 점과 저장하는 관절 (서비스 규칙 · 합성기와 같은 약속)
@@ -277,15 +279,19 @@ class Source:
             import qd
             from build_wingset import fetch
             held = {p.stem.split("_")[-1] for p in test.glob("qd_*.png")}            # 시험 세트에 들어간 낙서는 뺀다
-            per, rng = int(arg("--per", "60")), random.Random(1130)
+            per, skip, rng = int(arg("--per", "60")), int(arg("--skip", "0")), random.Random(1130)
             for c in cats:
                 fetch(c)
                 ds = qd.load(c, 4000)
                 rng.shuffle(ds)
-                for d in [d for d in ds if str(d["key"]) not in held][:per]:
+                for d in [d for d in ds if str(d["key"]) not in held][skip:skip + per]:
                     self.qd[f"qd_{c}_{d['key']}"] = d
             self.folder = ROOT / f"data/label_{form}"
             self.ids = list(self.qd)
+            done = set()                                   # 다른 사람이 표시해 보내 준 파일(labels_*.json)에 있는 그림은 다시 띄우지 않는다
+            for f in self.folder.glob("labels_*.json"):
+                done |= {k for k, v in json.loads(f.read_text(encoding="utf-8")).items() if v.get("done") or v.get("use") is False}
+            self.ids = [k for k in self.ids if k not in done]
         else:
             self.folder = test
             self.ids = sorted(p.name for p in test.glob("*.png"))

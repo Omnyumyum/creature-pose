@@ -31,7 +31,10 @@ def main() -> None:
         sys.exit(f"--form 에 형태를 준다: {', '.join(FORMS)}")
     order, prefix = FORMS[form][1], FORMS[form][2]
     name = arg("--name", f"{prefix}_h1")
-    labels = json.loads((ROOT / f"data/label_{form}/labels.json").read_text(encoding="utf-8"))
+    labels = {}                                            # labels.json(내가 표시) + labels_*.json(다른 사람이 표시해 보내 준 것). 같은 그림은 labels.json 이 이긴다
+    for f in sorted((ROOT / f"data/label_{form}").glob("labels_*.json")) + [ROOT / f"data/label_{form}/labels.json"]:
+        if f.exists():
+            labels.update(json.loads(f.read_text(encoding="utf-8")))
     out = ROOT / "trainset" / name
     (out / "masks").mkdir(parents=True, exist_ok=True)
     cache, items = {}, []
