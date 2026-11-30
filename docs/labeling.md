@@ -8,7 +8,7 @@ Quick, Draw! (Google, CC BY 4.0) 낙서에 관절 정답을 찍어 학습 정답
 ```
 git clone https://github.com/Omnyumyum/creature-pose
 cd creature-pose
-pip install opencv-python numpy
+pip install opencv-python numpy pillow
 ```
 
 낙서 데이터는 도구가 처음 실행할 때 종류마다 약 6MB 씩 받아 둔다.

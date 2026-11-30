@@ -4,7 +4,7 @@
 옆모습 네 발 동물의 덩어리를 여러 꼴로 그려 내면 그 자체가 학습 정답이 된다. 관절은 그릴 때 쓴 자리에서 나오므로 틀릴 수 없다.
 
 한 장 = 몸통(둥근 네모, 등이 솟거나 꺼짐, 혹) + 다리(앞 · 뒤 각각 1~2개, 굵기 · 길이 · 기울기 · 무릎 꺾임 · 발) + 목 · 머리(짧은 목 ~ 기린 목, 큰 얼굴, 귀)
-+ 꼬리(없음 · 짧음 · 위로 · 뒤로 · 아래로 늘어짐 · 굵은 꼬리) + 헷갈리는 것(코끼리 코처럼 아래로 늘어진 것, 갈기). 일부는 속이 빈 선 그림으로.
++ 꼬리(없음 · 짧음 · 위로 · 뒤로 · 아래로 늘어짐 · 굵은 꼬리. --tails 2 면 말린 꼬리 · 몸만큼 굵은 꼬리 · 불룩한 꼬리 · 솜뭉치 · 끝의 술을 더하고 꼬리 없음을 30 → 15% 로) + 헷갈리는 것(코끼리 코처럼 아래로 늘어진 것, 갈기). 일부는 속이 빈 선 그림으로.
 머리는 늘 오른쪽으로 그린다(좌우 뒤집기는 학습 때 늘리기가 한다).
 
 관절 약속은 서비스 규칙(drawtale-ai quadruped.py find_joints)과 같게 놓는다 (tools/export_train.py · tools/body_rule.py 와 같은 약속).
@@ -28,6 +28,7 @@ ORDER = ["hip", "torso", "neck",
          "right_hip_f", "right_knee_f", "right_foot_f", "left_hip_f", "left_knee_f", "left_foot_f",
          "tail", "tail_mid", "tail_tip"]
 S = 448          # 그리는 칸
+TAILS = int(sys.argv[sys.argv.index("--tails") + 1]) if "--tails" in sys.argv else 1      # 꼬리 만드는 방식. 1 = 처음 것, 2 = 꼬리 보강(2026-11-30)
 
 
 def _curve(p0, p1, p2, n: int = 16) -> np.ndarray:  # noqa: ANN001
@@ -111,7 +112,7 @@ def generate(rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray]:
     # 꼬리
     tail = None
     kind = rng.random()
-    if kind > 0.3:
+    if TAILS == 1 and kind > 0.3:                     # 처음 방식 (v1 ~ v7): 꼬리 없음 30%, 가는 곡선 하나
         r0 = np.array([cx - a * u(0.9, 1.0), cy - b * u(-0.2, 0.5)])
         tlen = u(0.15, 0.9) * L
         if kind < 0.5:      # 아래로 늘어짐 (뒷다리 옆: 규칙이 다리로 잘못 세는 꼴)
@@ -125,6 +126,43 @@ def generate(rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray]:
             ctrl = [r0[0] - tlen / 2, r0[1] + u(-0.4, 0.4) * tlen]
         c = _curve(r0, ctrl, tip)
         _line(m, c, u(3, 7) if rng.random() < 0.8 else u(0.08, 0.2) * L)        # 가는 꼬리 · 굵은 꼬리
+        tail = (c[1], c[len(c) // 2], c[-1])
+    elif TAILS == 2 and kind > 0.15:
+        # 꼬리 보강 (2026-11-30): 꼬리 없음을 15% 로 줄이고 꼴을 늘린다. 시험 그림에서 있는 꼬리를 없다고 답하거나(3장),
+        # 몸만큼 굵은 꼬리(악어 · 도마뱀)에서 몸 전체를 틀렸다(2장)
+        r0 = np.array([cx - a * u(0.9, 1.0), cy - b * u(-0.2, 0.5)])
+        shape = rng.choice(["down", "up", "back", "curl", "thick", "bushy", "stub"], p=[0.16, 0.16, 0.14, 0.16, 0.16, 0.12, 0.10])
+        tlen = (u(0.06, 0.16) if shape == "stub" else u(0.5, 1.3) if shape == "thick" else u(0.2, 1.0)) * L
+        tlen = min(tlen, max(20.0, r0[0] - 12))        # 꼬리 끝이 그리는 칸 밖으로 나가지 않게
+        if shape == "down":
+            tip = np.array([r0[0] - u(0.02, 0.3) * tlen, min(ground - u(0, 0.2) * ll, r0[1] + tlen)])
+            c = _curve(r0, [r0[0] - u(0.1, 0.5) * tlen, r0[1] + u(-0.1, 0.3) * tlen], tip)
+        elif shape == "up":
+            c = _curve(r0, [r0[0] - u(0.3, 0.9) * tlen, r0[1] + u(-0.2, 0.2) * tlen], r0 + [-u(0.2, 0.7) * tlen, -u(0.4, 1.0) * tlen])
+        elif shape == "curl":                         # 위로 올라가 끝이 말린다 (고양이 · 원숭이): 곡선 둘을 잇는다
+            mid = r0 + [-u(0.3, 0.6) * tlen, -u(0.3, 0.8) * tlen]
+            end = mid + [u(-0.35, 0.35) * tlen, -u(0.0, 0.35) * tlen] if rng.random() < 0.5 else mid + [u(0.1, 0.4) * tlen, u(0.0, 0.3) * tlen]
+            c = np.r_[_curve(r0, [r0[0] - u(0.4, 0.8) * tlen, r0[1]], mid, 10), _curve(mid, [mid[0] - u(-0.3, 0.3) * tlen, mid[1] - u(0.2, 0.5) * tlen], end, 10)[1:]]
+        else:                                         # back · thick · bushy · stub: 뒤로 뻗는다
+            drop = u(0.0, 0.5) if shape == "thick" else u(-0.4, 0.4)
+            c = _curve(r0, [r0[0] - tlen / 2, r0[1] + u(-0.4, 0.4) * tlen * 0.5], r0 + [-tlen, drop * tlen])
+        if shape == "thick":                          # 몸에서 이어져 끝으로 가늘어진다. 몸 쪽 굵기는 몸 높이의 절반 ~ 거의 전부
+            w0 = b * u(0.9, 1.9)
+            d = np.gradient(c, axis=0)
+            nrm = np.c_[-d[:, 1], d[:, 0]] / np.maximum(np.hypot(d[:, 0], d[:, 1])[:, None], 1e-6)
+            half = (w0 / 2) * np.linspace(1, 0.04, len(c))[:, None] ** u(0.7, 1.5)
+            cv2.fillPoly(m, [np.round(np.r_[c + nrm * half, (c - nrm * half)[::-1]]).astype(np.int32)], 255)
+        elif shape == "bushy":                        # 가운데가 불룩한 꼬리 (다람쥐 · 여우)
+            for p, s in zip(c, np.sin(np.linspace(0.25, math.pi, len(c)))):
+                cv2.circle(m, (int(p[0]), int(p[1])), max(2, int(u(0.07, 0.16) * L * s)), 255, -1)
+        elif shape == "stub":
+            _line(m, c, u(4, 0.12 * L))
+            if rng.random() < 0.5:
+                cv2.circle(m, (int(c[-1][0]), int(c[-1][1])), int(u(0.04, 0.09) * L), 255, -1)      # 솜뭉치 꼬리
+        else:
+            _line(m, c, u(3, 8) if rng.random() < 0.75 else u(0.06, 0.16) * L)
+            if rng.random() < 0.2:                    # 끝에 술 (사자 · 소)
+                cv2.circle(m, (int(c[-1][0]), int(c[-1][1])), int(u(0.04, 0.08) * L), 255, -1)
         tail = (c[1], c[len(c) // 2], c[-1])
 
     mask = m > 127
