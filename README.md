@@ -1,6 +1,8 @@
-# creature-pose (비공개)
+# creature-pose
 
 사람이 아닌 그림(네 발 동물부터)의 관절을 찾는 모델을 직접 학습해 보는 실험. 2026-11-17 시작.
+
+참고할 바깥 자료(동물 포즈 데이터셋 등)는 [docs/references.md](docs/references.md).
 
 ## 왜
 
