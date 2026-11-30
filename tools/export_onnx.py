@@ -11,7 +11,7 @@
 
     python tools/export_onnx.py check  --form quad --tag v4_s2                      (PyTorch 만으로: 감싼 모듈이 predict 와 같은 좌표를 내는지. onnx 없이 됨)
     python tools/export_onnx.py export --form quad --tag v4_s2 --name quadruped_v4  (out/onnx/ 에 파일 셋. onnx 패키지가 있어야 함. onnxruntime 도 있으면 값까지 견줌)
-    형태: quad(네 발) · wing(날개 하나, 관절 5) · chain(사슬) · radial(여러 다리)
+    형태: quad(네 발) · wing(날개 하나, 관절 5) · fin(지느러미) · chain(사슬) · radial(여러 다리)
 """
 
 import json
@@ -26,6 +26,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "train"))
 import quad_model as Q  # noqa: E402
 import synth_chain  # noqa: E402
+import synth_fin  # noqa: E402
 import synth_quad  # noqa: E402
 import synth_radial  # noqa: E402
 import synth_wing  # noqa: E402
@@ -35,6 +36,7 @@ FORMS = {
     "quad": ("quad", "quadruped", synth_quad.ORDER, synth_quad.generate),
     "wing": ("wing", "winged", synth_wing.ORDER, synth_wing.generate),
     "chain": ("chain", "chain", synth_chain.ORDER, synth_chain.generate),
+    "fin": ("fin", "finned", synth_fin.ORDER, synth_fin.generate),
     "radial": ("radial", "radial", synth_radial.ORDER, synth_radial.generate),
 }
 
