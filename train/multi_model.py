@@ -14,6 +14,7 @@
     python train/multi_model.py train --forms quad,wing --synth 5000 --tag m1     (같이 쓰기)
     python train/multi_model.py train --forms wing --synth 5000 --tag w1          (날개만 따로: 견줄 것. 네 발만 따로는 quad_model 의 v2)
     python train/multi_model.py train --forms chain --synth 5000 --junk 0.35 --tag c1    (사슬형만 따로. 여러 다리형은 --forms radial --tag r1)
+    python train/multi_model.py train --forms radial --synth 5000 --junk 0.35 --real radial_qd1 --tag r2   (자동 정답 묶음을 더한다: tools/qd_pseudo_radial.py)
     python train/multi_model.py train --forms quad,wing --dry                     (몇 장만 넣어 끝까지 도는지 확인, 학습 아님)
     더 줄 수 있는 것: --epochs 60  --seed 0  --rot 25 (돌리기 ±도)  --arch r50 --init ap10k  --workers 0
 """
@@ -155,6 +156,11 @@ def train() -> None:
     workers = 0 if dry else arg("--workers", 6 if DEV == "cuda" else 0)
     bs = 4 if dry else 64
     loaders, vals, counts = {}, {}, {}
+    real_name = str(arg("--real", ""))                    # 형태 하나만 학습할 때 사람 정답 · 자동 정답 묶음을 지정 (trainset/<이름>)
+    if real_name:
+        if len(forms) != 1:
+            sys.exit("--real 은 형태 하나(--forms radial 처럼)와 함께 쓴다")
+        FORMS[forms[0]]["real"] = ROOT / "trainset" / real_name
     for f in forms:
         parts, n_real = [Synth(f, synth, rot)], 0
         if FORMS[f]["real"]:
