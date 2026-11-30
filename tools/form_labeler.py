@@ -15,7 +15,9 @@
 사람이 놓는 점과 저장하는 관절 (서비스 규칙 · 합성기와 같은 약속)
   지느러미형   몸 가운데 선을 주둥이에서 꼬리지느러미 끝까지 차례로 찍는다(둘 이상). 관절 5 = 그 선을 길이로 4등분 (head · b1 · b2 · b3 · tail)
   사슬형       몸 가운데 선을 머리에서 꼬리 끝까지. 관절 8 = 7등분 (head · b1 ~ b6 · tail)
-  날개형       몸통 → 머리 → 날개 뿌리 → 날개 끝. 가운데는 자동. 솟은 날개가 없으면 「날개 없음」(날개 점이 몸통에 겹친다). 둘이면 더 긴 쪽, 비슷하면 왼쪽
+  날개형       몸통 → 머리 → 날개 뿌리 → 날개 끝. 가운데는 자동. 솟은 날개가 없으면 「날개 없음」(날개 점이 몸통에 겹친다)
+               따로 보이는 날개가 둘이면 둘째 날개도 뿌리 → 끝을 찍는다(둘 다 wings 에 저장). 겹쳐서 한 덩어리로 보이면 하나로 찍는다
+               관절 5개(joints)에는 하나만 들어간다: 더 긴 쪽, 비슷하면 끝이 더 왼쪽인 쪽 (합성기 pick_one 과 같은 규칙, 도구가 고른다)
   여러 다리형  몸통을 찍고, 다리마다 뿌리 → 끝을 찍는다(가운데는 한가운데에 놓이고 끌어 고칠 수 있다). 다리는 8개까지. 번호는 내보낼 때 몸통 둘레 각도 순서로 매긴다
 조작: 누르면 점 추가, 끌면 옮김, 오른쪽 누르면 지움. S 저장하고 다음 · X 못 씀 · R 다시 · ← → 이동
 """
@@ -40,7 +42,7 @@ FORMS = {
 }
 HELP = {
     "line": "몸 가운데 선을 <b>머리(주둥이)에서 꼬리 끝까지</b> 차례로 누른다. 휘어진 곳마다 하나씩. 빨간 점이 머리. 작은 고리가 저장되는 관절(선을 같은 길이로 나눈 자리).",
-    "wing": "<b>몸통 → 머리 → 날개 뿌리 → 날개 끝</b> 순서로 누른다. 몸 밖으로 솟은 날개만 날개다. 둘이면 더 긴 쪽, 비슷하면 왼쪽. 솟은 날개가 없으면 「날개 없음」.",
+    "wing": "<b>몸통 → 머리 → 날개 뿌리 → 날개 끝</b> 순서로 누른다. 몸 밖으로 솟은 날개만 날개다. <b>따로 보이는 날개가 둘이면 이어서 둘째 날개 뿌리 → 끝</b>도 누른다. 겹쳐서 한 덩어리로 보이면 하나로 찍는다. 솟은 날개가 없으면 「날개 없음」.",
     "legs": "<b>몸통</b>을 먼저 누르고, 다리마다 <b>뿌리 → 끝</b>을 누른다. 가운데 점은 끌어서 고친다. 다리는 8개까지, 순서는 상관없다.",
 }
 
@@ -109,8 +111,13 @@ function joints() {                    // 지금 표시 → 저장할 관절. �
     ORDER.forEach((n, i) => J[n] = r(pts[i]));
   } else if (MODE === "wing") {
     const p = st.pts;
-    if (p.length < 2 || (!st.nowing && p.length < 4)) return null;
-    const root = st.nowing ? p[0] : p[2], tip = st.nowing ? p[0] : p[3];
+    if (p.length < 2 || (!st.nowing && (p.length < 4 || p.length === 5))) return null;
+    let root = st.nowing ? p[0] : p[2], tip = st.nowing ? p[0] : p[3];
+    if (!st.nowing && p.length >= 6) {             // 날개 둘: 더 긴 쪽, 비슷하면(10% 안) 끝이 더 왼쪽인 쪽 (train/synth_wing.py pick_one 과 같은 규칙)
+      const a = Math.hypot(p[3][0] - p[2][0], p[3][1] - p[2][1]), b = Math.hypot(p[5][0] - p[4][0], p[5][1] - p[4][1]);
+      const first = Math.abs(a - b) <= 0.1 * Math.max(a, b, 1e-6) ? p[3][0] <= p[5][0] : a > b;
+      if (!first) { root = p[4]; tip = p[5]; }
+    }
     J.body = r(p[0]); J.head = r(p[1]); J.wing_root = r(root); J.wing_mid = r([(root[0] + tip[0]) / 2, (root[1] + tip[1]) / 2]); J.wing_tip = r(tip);
   } else {
     if (!st.body || st.pend) return null;
@@ -148,17 +155,19 @@ function draw() {
     if (st.line.length) label(st.line[0], "머리");
     if (st.line.length > 1) label(st.line[st.line.length - 1], "꼬리");
   } else if (MODE === "wing") {
-    const p = st.pts, names = ["몸통", "머리", "날개 뿌리", "날개 끝"], col = ["#1a8f3c", "#e0352b", "#2a8cff", "#2a8cff"];
+    const p = st.pts, names = ["몸통", "머리", "날개 뿌리", "날개 끝", "둘째 날개 뿌리", "둘째 날개 끝"], col = ["#1a8f3c", "#e0352b", "#2a8cff", "#2a8cff", "#f5a623", "#f5a623"];
     if (p.length > 1) seg(p[0], p[1], "#e0352b");
     if (!st.nowing && p.length > 2) seg(p[0], p[2], "#999");
     if (!st.nowing && p.length > 3) { seg(p[2], p[3], "#2a8cff"); ring([(p[2][0] + p[3][0]) / 2, (p[2][1] + p[3][1]) / 2]); }
+    if (!st.nowing && p.length > 4) seg(p[0], p[4], "#999");
+    if (!st.nowing && p.length > 5) { seg(p[4], p[5], "#f5a623"); ring([(p[4][0] + p[5][0]) / 2, (p[4][1] + p[5][1]) / 2]); }
     p.forEach((q, i) => { if (!(st.nowing && i > 1)) { dot(q, col[i]); label(q, names[i]); } });
   } else {
     st.legs.forEach((L, i) => { seg(st.body, L[0], "#999"); seg(L[0], L[1], "#2a8cff"); seg(L[1], L[2], "#2a8cff"); dot(L[0], "#2a8cff", 5); dot(L[1], "#f5a623", 4); dot(L[2], "#e0352b", 5); label(L[2], String(i + 1)); });
     if (st.pend) { dot(st.pend, "#2a8cff", 5); label(st.pend, "끝을 누르세요"); }
     if (st.body) { dot(st.body, "#1a8f3c", 8); label(st.body, "몸통"); }
   }
-  const next = MODE === "wing" ? ["몸통을", "머리를", "날개 뿌리를", "날개 끝을"][st.nowing ? Math.min(st.pts.length, 4) : st.pts.length] : null;
+  const next = MODE === "wing" ? ["몸통을", "머리를", "날개 뿌리를", "날개 끝을", "(날개가 둘이면) 둘째 날개 뿌리를", "둘째 날개 끝을"][st.nowing ? 6 : st.pts.length] : null;
   $("msg").textContent = MODE === "wing" && next && !(st.nowing && st.pts.length >= 2) ? next + " 누르세요" : MODE === "legs" && !st.body ? "몸통을 누르세요" : "";
 }
 
@@ -181,7 +190,7 @@ cv.addEventListener("mousedown", e => {
     }
     st.line.splice(at, 0, p);
   } else if (MODE === "wing") {
-    if (st.pts.length < (st.nowing ? 2 : 4)) st.pts.push(p);
+    if (st.pts.length < (st.nowing ? 2 : 6)) st.pts.push(p);
   } else if (!st.body) st.body = p;
   else if (st.pend) { st.legs.push([st.pend, [(st.pend[0] + p[0]) / 2, (st.pend[1] + p[1]) / 2], p]); st.pend = null; }
   else if (st.legs.length < 8) st.pend = p;
@@ -230,6 +239,8 @@ async function save(use) {
   const J = use ? joints() : null;
   if (use && !J) { $("msg").textContent = "아직 다 놓지 않았습니다"; return; }
   const body = {id: items[cur].id, use, done: use, state: st, joints: J, width: img.width, height: img.height};
+  if (use && MODE === "wing") body.wings = st.nowing ? [] : [[st.pts[2], st.pts[3]], st.pts.length >= 6 ? [st.pts[4], st.pts[5]] : null].filter(Boolean)
+    .map(w => [w[0], [(w[0][0] + w[1][0]) / 2, (w[0][1] + w[1][1]) / 2], w[1]]);
   const r = await (await fetch("/save", {method: "POST", body: JSON.stringify(body)})).json();
   if (!r.ok) { $("msg").textContent = "저장 실패"; return; }
   items[cur].done = use; items[cur].use = use;
@@ -350,6 +361,8 @@ class Source:
     def save(self, body: dict) -> None:
         rec = {"use": bool(body["use"]), "done": bool(body["done"]), "state": body.get("state"), "joints": body.get("joints"),
                "width": body.get("width"), "height": body.get("height")}
+        if body.get("wings") is not None:                  # 날개형: 표시한 날개 전부(둘까지). joints 에는 그중 하나만 들어간다
+            rec["wings"] = body["wings"]
         if body["id"] in self.qd:
             d = self.qd[body["id"]]
             rec.update(cat=d["cat"], key=str(d["key"]), source="Quick, Draw! (Google, CC BY 4.0)", draft=self.draft_tag or None)

@@ -124,10 +124,14 @@ def report(form: str, want: list[str]) -> None:
                 G, J = labels[k]["joints"], res[n][k].get("joints") or {}
                 xs, ys = [p[0] for p in G.values()], [p[1] for p in G.values()]
                 size = float(np.hypot(max(xs) - min(xs), max(ys) - min(ys))) or 1.0
-                for jn, g in G.items():
-                    p = J.get(alias.get(jn, jn))
-                    ok += bool(p) and float(np.hypot(p[0] - g[0], p[1] - g[1])) / size <= 0.2
-                    tot += 1
+                def hit(g, p) -> bool:  # noqa: ANN001
+                    return bool(p) and float(np.hypot(p[0] - g[0], p[1] - g[1])) / size <= 0.2
+                best = [hit(g, J.get(alias.get(jn, jn))) for jn, g in G.items()]
+                # 날개를 둘 표시한 그림: 서비스의 날개 1 이 어느 쪽이든 맞은 것으로 본다(둘 중 더 잘 맞는 쪽으로 센다)
+                for w in (labels[k].get("wings") or []) if form == "winged" else []:
+                    alt = [hit(G[jn], J.get(jn)) for jn in ("body", "head")] + [hit(g, J.get(f"wing1_{part}")) for g, part in zip(w, ("root", "mid", "tip"))]
+                    best = max(best, alt, key=sum)
+                ok, tot = ok + sum(best), tot + len(best)
             row.append(ok / max(tot, 1))
         print(f"PCK@0.2 정답 있는 그림 {len(gk)}장:  " + "  ".join(f"{n} {v:.1%}" for n, v in zip(names, row)))
     else:
