@@ -1,0 +1,154 @@
+"""날개형 · 지느러미형: 지금 서비스 규칙과 관절 모델을 실제 분석 → 렌더로 견주기 (2026-11-30). 네 발은 compare_quad.py.
+
+같은 AI 서버 코드를 스위치만 달리해 띄우고(FORM_MODEL_WINGED · FORM_MODEL_FINNED), 같은 그림을 /analyze → /render(걷기)에 넣는다.
+정답 표시가 없어 PCK 는 못 잰다. 재는 것: 관절을 어디서 얻었나(pose_source), 기본 뼈대로 떨어진 장 수, 렌더 판정(report.py 기준),
+관절 · 뼈 선이 몸(그림의 진한 부분과 그 안쪽) 안에 있는 비율. 나머지는 나란히 보기 그림을 눈으로 본다.
+그림: 날개형은 collect.py 의 날개 묶음, 지느러미형은 data/testset/finned(tools/build_finset.py) + animal-monster 의 물고기.
+아이 그림이 섞일 수 있어 결과 그림은 out/ 에만 둔다(커밋 금지).
+
+    work/venv/Scripts/python render_failures/compare_form.py run winged rule 8021        (model 8022 도, 지느러미형은 finned)
+    work/venv/Scripts/python render_failures/compare_form.py report winged rule model    → 표 + render_failures/out/cmp_winged/sheet_*.png
+"""
+from __future__ import annotations
+
+import base64
+import io
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).parent
+REPO = HERE.parent
+BONES = {"winged": [("body", "head"), ("body", "wing1_root"), ("wing1_root", "wing1_mid"), ("wing1_mid", "wing1_tip"),
+                    ("body", "wing2_root"), ("wing2_root", "wing2_mid"), ("wing2_mid", "wing2_tip")],
+         "finned": [("head", "b1"), ("b1", "b2"), ("b2", "b3"), ("b3", "tail")]}
+KINDS = ["분석 실패", "기본 뼈대", "렌더 실패", "칸 가장자리 닿음", "넓이 변함", "거의 안 움직임"]
+
+
+def images(form: str) -> list[Path]:
+    if str(HERE) not in sys.path:
+        sys.path.insert(0, str(HERE))
+    import collect as C
+    extra = sorted((REPO / "data/testset/finned").glob("*.png")) if form == "finned" else []
+    return extra + list(C.SETS[form])
+
+
+def run(form: str, name: str, port: str) -> None:
+    os.environ["AI_URL"] = f"http://127.0.0.1:{port}"
+    paths = images(form)
+    import collect as C
+    from PIL import Image
+
+    out = HERE / "out" / f"cmp_{form}" / name
+    out.mkdir(parents=True, exist_ok=True)
+    rp = out / "results.json"
+    results = json.loads(rp.read_text(encoding="utf-8")) if rp.exists() else {}
+    for p in paths:
+        key = p.stem
+        if key in results:
+            continue
+        res: dict = {"file": p.name, "size": list(Image.open(p).size)}
+        try:
+            t = time.time()
+            a = C.post("/analyze", {"form": form}, {"file": (p.name, p.read_bytes())})
+            res.update(analyze_s=round(time.time() - t, 1), ok=bool(a.get("success")), joints_found=a.get("joints_found"), confidence=a.get("confidence"),
+                       message=a.get("message"), bbox=a.get("bbox"), pose_source=a.get("pose_source"))
+            if a.get("success"):
+                res["joints"] = {j["name"]: [j["x"], j["y"]] for j in a["joints"]}
+                sc = [j["score"] for j in a["joints"] if j.get("score") is not None]
+                res["score"] = round(sum(sc) / len(sc), 3) if sc else None
+                r = C.post("/render", {"request_id": a["request_id"], "joints": json.dumps(a["joints"]), "motion": C.MOTION, "sprite": "true"})
+                if "sprite" in r:
+                    fr = C.frames(Image.open(io.BytesIO(base64.b64decode(r["sprite"]))).convert("RGBA"), r["sprite_cell"], r["sprite_frames"])
+                    res["render"] = C.measure(fr)
+                    C.overlay(fr).save(out / f"{key}_move.png")
+                else:
+                    res["render_error"] = r.get("message")
+        except Exception as e:  # noqa: BLE001
+            res.update(ok=False, message=repr(e)[:160])
+        results[key] = res
+        rp.write_text(json.dumps(results, ensure_ascii=False, indent=1), encoding="utf-8")
+        print(name, key, res.get("pose_source"), res.get("joints_found"), flush=True)
+
+
+def report(form: str, want: list[str]) -> None:
+    paths = images(form)
+    import cv2
+    import numpy as np
+    from report import flags
+
+    out = HERE / "out" / f"cmp_{form}"
+    res = {n: json.loads((out / n / "results.json").read_text(encoding="utf-8")) for n in want if (out / n / "results.json").exists()}
+    names = list(res)
+    src = {p.stem: p for p in paths}
+    keys = [k for k in src if all(k in res[n] for n in names)]
+
+    def in_body(k: str, J: dict) -> tuple[float, float]:
+        """관절 · 뼈 선 위 점이 몸(진한 부분에서 긴 변의 4% 안, 그리고 닫힌 선의 안쪽) 안에 있는 비율"""
+        g = cv2.imread(str(src[k]), cv2.IMREAD_GRAYSCALE)
+        r = max(3, int(0.04 * max(g.shape)))
+        near = cv2.dilate((g < 200).astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
+        flood = cv2.copyMakeBorder(near, 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=0)
+        cv2.floodFill(flood, None, (0, 0), 2)
+        body = flood[1:-1, 1:-1] != 2
+
+        def inside(p) -> bool:  # noqa: ANN001
+            x, y = int(round(p[0])), int(round(p[1]))
+            return 0 <= y < body.shape[0] and 0 <= x < body.shape[1] and bool(body[y, x])
+        pts = [inside(p) for p in J.values()]
+        line = [inside((J[a][0] + s * (J[b][0] - J[a][0]), J[a][1] + s * (J[b][1] - J[a][1]))) for a, b in BONES[form] if a in J and b in J for s in np.linspace(0, 1, 9)]
+        return (float(np.mean(pts)) if pts else 0.0), (float(np.mean(line)) if line else 0.0)
+
+    print(f"{form} 그림 {len(keys)}장 · 서버 {names}\n")
+    print(f"{'':22s}" + "".join(f"{n:>10s}" for n in names))
+    print(f"{'모델이 관절을 낸 그림':16s}" + "".join(f"{sum(str(res[n][k].get('pose_source', '')).startswith('model') for k in keys):>10d}" for n in names))
+    for kind in KINDS:
+        print(f"{kind:20s}" + "".join(f"{sum(kind in flags(res[n][k]) for k in keys):>10d}" for n in names))
+    print(f"{'위 여섯에 안 걸린 그림':16s}" + "".join(f"{sum(not [f for f in flags(res[n][k]) if f in KINDS] for k in keys):>10d}" for n in names))
+    ink = {n: [in_body(k, res[n][k].get("joints") or {}) for k in keys] for n in names}
+    print(f"{'관절이 몸 안':19s}" + "".join(f"{np.mean([a for a, _ in ink[n]]):>10.1%}" for n in names))
+    print(f"{'뼈 선이 몸 안':19s}" + "".join(f"{np.mean([b for _, b in ink[n]]):>10.1%}" for n in names))
+    if form == "winged":
+        def folded(r: dict) -> bool:
+            J = r.get("joints") or {}
+            return "wing1_tip" not in J or np.hypot(J["wing1_tip"][0] - J["wing1_root"][0], J["wing1_tip"][1] - J["wing1_root"][1]) < 0.05 * max(r["size"])
+        print(f"{'날개가 접힌 그림':17s}" + "".join(f"{sum(folded(res[n][k]) for k in keys):>10d}" for n in names) + "   (날개 뿌리 ~ 끝이 긴 변의 5% 미만)")
+    rows = []
+    for k in keys:
+        cells = []
+        for n in names:
+            r = res[n][k]
+            img = cv2.imread(str(src[k]))
+            f = 240 / max(img.shape[:2])
+            c = np.full((240, 240, 3), 255, np.uint8)
+            small = cv2.resize(img, None, fx=f, fy=f)
+            c[:small.shape[0], :small.shape[1]] = cv2.addWeighted(small, 0.6, np.full_like(small, 255), 0.4, 0)
+            J = r.get("joints") or {}
+            for a, b in BONES[form]:
+                if a in J and b in J:
+                    cv2.line(c, (int(J[a][0] * f), int(J[a][1] * f)), (int(J[b][0] * f), int(J[b][1] * f)), (60, 170, 0) if "wing2" in b else (255, 160, 40), 2, cv2.LINE_AA)
+            for jn, q in J.items():
+                cv2.circle(c, (int(q[0] * f), int(q[1] * f)), 4, (50, 40, 210) if jn == "head" else (40, 40, 40), -1, cv2.LINE_AA)
+            bad = [x for x in flags(r) if x in KINDS]
+            tag = f"{n} " + ("model" if str(r.get("pose_source", "")).startswith("model") else "rule") + (f" {r['score']:.2f}" if r.get("score") else "")
+            cv2.putText(c, tag, (6, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (40, 40, 200) if bad else (70, 70, 70), 1, cv2.LINE_AA)
+            mv = out / n / f"{k}_move.png"
+            m = cv2.resize(cv2.imread(str(mv)), (240, 240)) if mv.exists() else np.full((240, 240, 3), 235, np.uint8)
+            if bad:
+                cv2.putText(m, "!" + str(len(bad)), (6, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (40, 40, 200), 2, cv2.LINE_AA)
+            cells += [c, m, np.full((240, 6, 3), 200, np.uint8)]
+        rows.append(np.hstack(cells))
+    for i in range(0, len(rows), 8):
+        cv2.imwrite(str(out / f"sheet_{i // 8:02d}.png"), np.vstack(rows[i:i + 8]))
+    print(f"\n나란히 보기: {out}/sheet_*.png ({-(-len(rows) // 8)}장, 한 줄에 {' · '.join(names)} 순서로 [관절(머리는 빨강) | 걷기 겹쳐 보기])")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 4 and sys.argv[1] == "run":
+        run(sys.argv[2], sys.argv[3], sys.argv[4])
+    elif len(sys.argv) > 3 and sys.argv[1] == "report":
+        report(sys.argv[2], sys.argv[3:])
+    else:
+        sys.exit(__doc__)
