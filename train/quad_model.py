@@ -15,6 +15,7 @@
     python train/quad_model.py train --synth 5000 --tag v2                      (에폭마다 합성 마스크 5,000장을 새로 만들어 섞는다. train/synth_quad.py)
     python train/quad_model.py train --synth 5000 --real 0 --tag v2s            (합성만)
     python train/quad_model.py train --arch r50 --init ap10k --tag v3           (AP-10K 동물 사진 가중치에서 시작. 견줄 것: --arch r50 --tag v3i 는 ImageNet 에서)
+    python train/quad_model.py train --synth 5000 --junk 0.35 --extra quad_qd1 --tag v5   (Quick, Draw! 자동 정답 묶음을 더한다: tools/qd_pseudo.py)
     python train/quad_model.py train --synth 5000 --junk 0.35 --tag v4          (학습 그림의 35% 에 사진 마스크의 군더더기를 붙인다: 띠 · 이어진 덩어리 · 잘림)
     python train/quad_model.py train --dry                                      (몇 장만 넣어 끝까지 도는지 확인, 학습 아님)
 학습 정답은 trainset/quad_v1/ (tools/export_train.py 가 만든다). 학습은 집 PC(RTX 5080)에서, 시험은 시험 세트가 있는 노트북에서 한다. 설치는 train/INSTALL.md
@@ -322,13 +323,17 @@ def train() -> None:
         tr = tr[:limit]                    # 양을 줄여 학습해 보기(정답이 늘면 얼마나 오르나)
     if dry and synth:
         synth = 8
-    print(f"학습 {len(tr) if real else 0}장 + 합성 에폭마다 {synth}장 · 확인 {len(val)}장 · 장치 {DEV}", flush=True)
+    extra = str(arg("--extra", ""))        # 자동 정답 묶음(trainset/<이름>, tools/qd_pseudo.py). 사람 정답 · 합성에 더한다
+    ex_items = json.load(open(ROOT / "trainset" / extra / "labels.json", encoding="utf-8"))["items"] if extra else []
+    if dry:
+        ex_items = ex_items[:8]
+    print(f"학습 {len(tr) if real else 0}장 + 합성 에폭마다 {synth}장" + (f" + 자동 정답 {len(ex_items)}장({extra})" if extra else "") + f" · 확인 {len(val)}장 · 장치 {DEV}", flush=True)
     arch, init, lr, seed = arg("--arch", "r18"), arg("--init", "imagenet"), arg("--lr", 1e-3), arg("--seed", 0)
     torch.manual_seed(seed)      # 늘리기 · 합성 그림은 씨앗과 상관없이 돌릴 때마다 다르다. 씨앗은 새 층의 처음 값과 묶음 순서
     net = Net(len(data["order"]), arch=arch, init=init).to(DEV)
     opt = torch.optim.AdamW(net.parameters(), lr=lr, weight_decay=1e-4)
     repeat = 1 if dry else max(1, round(960 / len(tr)))
-    parts = ([Data(tr, True, repeat)] if real else []) + ([Synth(synth)] if synth else [])
+    parts = ([Data(tr, True, repeat)] if real else []) + ([Synth(synth)] if synth else []) + ([Data(ex_items, True)] if ex_items else [])
     dl = torch.utils.data.DataLoader(torch.utils.data.ConcatDataset(parts), batch_size=4 if dry else 64 if synth else 32, shuffle=True, drop_last=True,
                                      num_workers=0 if dry else workers, persistent_workers=bool(workers) and not dry)
     dv = torch.utils.data.DataLoader(Data(val, False), batch_size=32)
