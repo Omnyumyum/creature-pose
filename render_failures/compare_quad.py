@@ -70,7 +70,8 @@ def report() -> None:
     from report import flags
     from score_rule import errors
 
-    res = {n: json.loads((OUT / n / "results.json").read_text(encoding="utf-8")) for n in NAMES if (OUT / n / "results.json").exists()}
+    want = sys.argv[2:] or NAMES                          # report rule v4 v5 v4m v5m 처럼 견줄 서버를 고를 수 있다
+    res = {n: json.loads((OUT / n / "results.json").read_text(encoding="utf-8")) for n in want if (OUT / n / "results.json").exists()}
     names = list(res)
     labels = json.load(open(REPO / "data/testset/quadruped/labels.json", encoding="utf-8"))
     keys = [p.stem for p in C.SETS["quadruped"] if all(p.stem in res[n] for n in names)]
