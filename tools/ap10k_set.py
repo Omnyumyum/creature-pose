@@ -34,7 +34,7 @@ DATA = ROOT / "data/ap10k"
 FILE_ID = "1-FNNGcdtAQRehYYkGY1y4wzFNg4iWNad"
 # AP-10K 관절 번호 (0부터): 눈 둘, 코, 목, 꼬리 뿌리, 앞다리(어깨 · 팔꿈치 · 발) 왼 · 오른, 뒷다리(엉덩이 · 무릎 · 발) 왼 · 오른
 NOSE, TAILROOT = 2, 4
-FRONT, BACK = ((6, 7), (9, 10)), ((12, 13), (15, 16))      # (뿌리로 쓸 점, 발)
+FRONT, BACK = ((5, 6, 7), (8, 9, 10)), ((11, 12, 13), (14, 15, 16))      # (어깨 · 엉덩이, 팔꿈치 · 무릎, 발)
 
 
 def fetch() -> None:
@@ -60,12 +60,33 @@ def to_ours(kp: np.ndarray, mask: np.ndarray):  # noqa: ANN201
     """AP-10K 17점(x, y, 보임) + 마스크 → (우리 18점, 가중치 18) 또는 None"""
     legs = {}
     for side, pairs in (("f", FRONT), ("b", BACK)):
-        got = [(kp[a, :2], kp[b, :2]) for a, b in pairs if kp[a, 2] > 0 and kp[b, 2] > 0]
+        got = [(kp[a, :2], kp[b, :2], kp[c, :2]) for a, b, c in pairs if kp[a, 2] > 0 and kp[b, 2] > 0 and kp[c, 2] > 0]
         if not got:
             return None
         legs[side] = got
     ys, xs = np.nonzero(mask)
     bw, bh = np.ptp(xs) + 1, np.ptp(ys) + 1
+    # 배 높이: 앞뒤 다리 사이에서 몸 아래 가장자리. 서비스 규칙은 다리 뿌리를 이 높이(다리가 몸에서 나오는 곳)에 놓는다.
+    # AP-10K 의 팔꿈치 · 무릎은 다리 중간에 찍혀 있어 그대로 뿌리로 쓰면 너무 낮다
+    lo, hi = sorted((np.mean([e[0] for _, e, _ in legs["f"]]), np.mean([e[0] for _, e, _ in legs["b"]])))
+    cols = [int(c) for c in np.linspace(lo + 0.25 * (hi - lo), hi - 0.25 * (hi - lo), 9) if 0 <= int(c) < mask.shape[1] and mask[:, int(c)].any()]
+    if not cols:
+        return None
+    belly_line = float(np.median([np.nonzero(mask[:, c])[0].max() for c in cols]))
+
+    def root(top, mid, foot):  # noqa: ANN001, ANN202
+        """어깨 → 팔꿈치 → 발 선이 배 높이를 지나는 자리"""
+        for a, b in ((top, mid), (mid, foot)):
+            if min(a[1], b[1]) <= belly_line <= max(a[1], b[1]) and abs(b[1] - a[1]) > 1e-6:
+                t = (belly_line - a[1]) / (b[1] - a[1])
+                return np.array([a[0] + t * (b[0] - a[0]), belly_line])
+        return np.array([mid[0], belly_line]) if belly_line < foot[1] else None
+
+    for side in "fb":
+        new = [(root(*L), L[2]) for L in legs[side]]
+        if any(r is None for r, _ in new):
+            return None
+        legs[side] = new
     for side in "fb":
         if any(foot[1] < top[1] + 0.08 * bh for top, foot in legs[side]):       # 발이 뿌리보다 아래여야 (누운 것 · 뛰는 것 빼기)
             return None
@@ -100,6 +121,13 @@ def to_ours(kp: np.ndarray, mask: np.ndarray):  # noqa: ANN201
 
     pts = np.array([j[k] for k in synth_quad.ORDER], float)
     w = np.array([0.0 if k in ("tail_mid", "tail_tip") or (k == "tail" and not tail) else 1.0 for k in synth_quad.ORDER])
+    # 마스크가 몸의 일부만 잡았으면(가려짐 · 다른 동물과 섞임) 관절이 마스크 밖에 놓인다: 그런 그림은 버린다
+    k = max(3, int(0.03 * max(bw, bh)))
+    near = cv2.dilate(mask.astype(np.uint8), np.ones((2 * k + 1, 2 * k + 1), np.uint8)) > 0
+    use = pts[w > 0]
+    xi, yi = np.clip(np.round(use[:, 0]).astype(int), 0, W - 1), np.clip(np.round(use[:, 1]).astype(int), 0, H - 1)
+    if near[yi, xi].mean() < 0.9:
+        return None
     return pts, w
 
 
