@@ -1,0 +1,61 @@
+"""데이터셋에 직접 표시한 정답 → 학습 묶음 (2026-11-30). 네 발은 export_train.py.
+
+tools/form_labeler.py --qd 로 표시한 data/label_<형태>/labels.json 을 trainset/<형태 앞 이름>_h1/ (labels.json + masks/) 로 바꾼다.
+마스크는 낙서를 굵은 선으로 그려 틈을 메우고 안쪽을 채운 것(tools/look_cr.py doodle_mask, 자동 정답 묶음과 같은 방식).
+여러 다리형의 다리 번호는 여기서 몸통 둘레 각도 순서로 다시 매긴다(합성기 · 서비스 규칙과 같은 순서).
+들어가는 것은 Quick, Draw! (Google, CC BY 4.0) 낙서에서 만든 마스크와 관절뿐이다.
+
+    work/venv/Scripts/python tools/export_form_train.py --form finned [--name fin_h1]
+    학습(집 PC): python train/multi_model.py train --forms fin --synth 5000 --junk 0.35 --real fin_h1 --tag f2_s1
+"""
+
+import json
+import sys
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(ROOT / "quad_pseudo"), str(ROOT / "tools"), str(ROOT / "train")]
+import qd  # noqa: E402
+import synth_radial  # noqa: E402
+from build_wingset import fetch  # noqa: E402
+from form_labeler import FORMS, arg  # noqa: E402
+from look_cr import doodle_mask  # noqa: E402
+
+
+def main() -> None:
+    form = arg("--form")
+    if form not in FORMS:
+        sys.exit(f"--form 에 형태를 준다: {', '.join(FORMS)}")
+    order, prefix = FORMS[form][1], FORMS[form][2]
+    name = arg("--name", f"{prefix}_h1")
+    labels = json.loads((ROOT / f"data/label_{form}/labels.json").read_text(encoding="utf-8"))
+    out = ROOT / "trainset" / name
+    (out / "masks").mkdir(parents=True, exist_ok=True)
+    cache, items = {}, []
+    for key, rec in labels.items():
+        if not (rec.get("done") and rec.get("use") and rec.get("joints") and rec.get("cat")):
+            continue
+        cat = rec["cat"]
+        if cat not in cache:
+            fetch(cat)
+            cache[cat] = {str(d["key"]): d for d in qd.load(cat, 4000)}
+        d = cache[cat].get(rec["key"])
+        if d is None:
+            continue
+        mask = doodle_mask(qd.render(d, "thick")[0])
+        pts = np.array([rec["joints"][n] for n in order], float)
+        if form == "radial":
+            pts = synth_radial.order_legs(pts)
+        cv2.imwrite(str(out / "masks" / f"{key}.png"), mask.astype(np.uint8) * 255)
+        items.append({"set": name, "name": f"{key}.png", "cat": cat, "key": rec["key"], "how": "human" if not rec.get("draft") else f"human, draft {rec['draft']}",
+                      "mask": f"masks/{key}.png", "joints": np.round(pts, 1).tolist(), "weights": [1.0] * len(order)})
+    json.dump({"order": order, "note": "Quick, Draw! (Google, CC BY 4.0) 낙서에 사람이 표시한 정답 (tools/form_labeler.py)", "items": items},
+              open(out / "labels.json", "w", encoding="utf-8"), ensure_ascii=False)
+    print(f"{len(items)}장 → trainset/{name}/")
+
+
+if __name__ == "__main__":
+    main()

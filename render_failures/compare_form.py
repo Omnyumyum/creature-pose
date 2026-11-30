@@ -31,8 +31,9 @@ def images(form: str) -> list[Path]:
     if str(HERE) not in sys.path:
         sys.path.insert(0, str(HERE))
     import collect as C
-    extra = sorted((REPO / "data/testset/finned").glob("*.png")) if form == "finned" else []
-    return extra + list(C.SETS[form])
+    if form == "finned":                                  # 시험 세트 폴더에 직접 그린 물고기(own_00)도 들어 있다
+        return sorted((REPO / "data/testset/finned").glob("*.png"))
+    return list(C.SETS[form])
 
 
 def run(form: str, name: str, port: str) -> None:
@@ -110,6 +111,27 @@ def report(form: str, want: list[str]) -> None:
     ink = {n: [in_body(k, res[n][k].get("joints") or {}) for k in keys] for n in names}
     print(f"{'관절이 몸 안':19s}" + "".join(f"{np.mean([a for a, _ in ink[n]]):>10.1%}" for n in names))
     print(f"{'뼈 선이 몸 안':19s}" + "".join(f"{np.mean([b for _, b in ink[n]]):>10.1%}" for n in names))
+    # 정답이 있는 그림(tools/form_labeler.py 로 표시한 data/testset/<형태>/labels.json): PCK@0.2. 거리 / 정답 관절을 감싼 상자의 대각선
+    lp = REPO / "data/testset" / form / "labels.json"
+    labels = {k[:-4]: v for k, v in json.loads(lp.read_text(encoding="utf-8")).items() if v.get("use") and v.get("joints")} if lp.exists() else {}
+    gk = [k for k in keys if k in labels]
+    if gk:
+        alias = {"wing_root": "wing1_root", "wing_mid": "wing1_mid", "wing_tip": "wing1_tip"}      # 정답은 날개 하나, 서비스는 날개 1 · 2 (같은 값)
+        row = []
+        for n in names:
+            ok = tot = 0
+            for k in gk:
+                G, J = labels[k]["joints"], res[n][k].get("joints") or {}
+                xs, ys = [p[0] for p in G.values()], [p[1] for p in G.values()]
+                size = float(np.hypot(max(xs) - min(xs), max(ys) - min(ys))) or 1.0
+                for jn, g in G.items():
+                    p = J.get(alias.get(jn, jn))
+                    ok += bool(p) and float(np.hypot(p[0] - g[0], p[1] - g[1])) / size <= 0.2
+                    tot += 1
+            row.append(ok / max(tot, 1))
+        print(f"PCK@0.2 정답 있는 그림 {len(gk)}장:  " + "  ".join(f"{n} {v:.1%}" for n, v in zip(names, row)))
+    else:
+        print("정답 있는 그림이 없어 PCK 는 재지 않았다 (tools/form_labeler.py --form " + form + ")")
     if form == "winged":
         def folded(r: dict) -> bool:
             J = r.get("joints") or {}
