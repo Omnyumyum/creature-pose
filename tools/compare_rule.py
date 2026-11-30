@@ -88,7 +88,11 @@ def measure(form: str, mask: np.ndarray, p: np.ndarray) -> dict:
     if form == "chain":
         return {"in_body": float(on_body(mask, p).mean()), "cover": cover(mask, p)}
     legs = legs_of(p, max(mask.shape))
-    return {"legs": int(len(legs)), "tips_in": float(on_body(mask, legs[:, 2]).mean()) if len(legs) else None}
+    # 다리 선이 몸 안: 뿌리 → 가운데 → 끝을 이은 선 위의 점이 몸(마스크) 위에 놓인 비율. 다른 다리와 엉키면 선이 몸 밖을 가로질러 낮아진다
+    t = np.linspace(0, 1, 9)[:, None]
+    along = [np.r_[L[0] + t * (L[1] - L[0]), L[1] + t * (L[2] - L[1])] for L in legs]
+    return {"legs": int(len(legs)), "tips_in": float(on_body(mask, legs[:, 2]).mean()) if len(legs) else None,
+            "lines_in": float(np.mean([on_body(mask, a).mean() for a in along])) if len(legs) else None}
 
 
 def draw(form: str, img: np.ndarray, p: np.ndarray, note: str, bad: bool) -> np.ndarray:
@@ -106,7 +110,8 @@ def report() -> None:
 
     tags = {"chain": str(Q.arg("--ctag", "c1_s1")), "radial": str(Q.arg("--rtag", "r1_s1"))}
     rule = json.load(open(CMP / "rule.json"))
-    result = {}
+    hyb = json.load(open(CMP / "hybrid.json")) if (CMP / "hybrid.json").exists() else {}      # 합친 방식 (rule_in_container.py)
+    result, tips = {}, {}
     for form, cats in CATS.items():
         ex, path = load(form, tags[form])
         rows, cells = [], []
@@ -122,13 +127,18 @@ def report() -> None:
             rp = np.array(r["joints"], float) if r["joints"] else None
             row = {"key": key, "cat": key.split("_")[0], "rule_fallback": not r["found"], "model_fallback": score < MIN_SCORE, "model_score": round(score, 3),
                    "rule": measure(form, mask, rp) if rp is not None else None, "model": measure(form, mask, mp)}
+            hp = np.array(hyb[f"{form}/{key}"], float) if hyb.get(f"{form}/{key}") else None
+            row["hybrid"] = measure(form, mask, hp) if hp is not None else None
+            if form == "radial":
+                tips[key] = [[float(x), float(y)] for x, y in legs_of(mp, max(mask.shape))[:, 2]]
             rows.append(row)
             if len(cells) < 60 and len([c for c in rows if c["cat"] == row["cat"]]) <= 60 // len(cats):
                 img = cv2.imread(str(CMP / form / f"{key}.png"))
                 left = draw(form, img, rp, "rule" + (" X" if row["rule_fallback"] else ""), row["rule_fallback"])
                 right = draw(form, img, mp, f"model {score:.2f}", row["model_fallback"])
-                cells.append(np.hstack([left, right, np.full((224, 8, 3), 200, np.uint8)]))
-        cols = 4
+                third = [draw(form, img, hp, "model + rule", False)] if hp is not None else []
+                cells.append(np.hstack([left, right, *third, np.full((224, 8, 3), 200, np.uint8)]))
+        cols = 3 if hyb and form == "radial" else 4
         blank = np.full_like(cells[0], 255)
         cells += [blank] * (-len(cells) % cols)
         sheet = ROOT / f"work/cmp_{form}_{tags[form]}.png"
@@ -154,9 +164,16 @@ def report() -> None:
             else:
                 print(f"    다리 수 평균    규칙 {avg('rule', 'legs'):.2f}   모델 {avg('model', 'legs'):.2f}")
                 print(f"    다리 끝이 몸 안  규칙 {avg('rule', 'tips_in'):.1%}   모델 {avg('model', 'tips_in'):.1%}")
-                for side in ("rule", "model"):
+                print(f"    다리 선이 몸 안  규칙 {avg('rule', 'lines_in'):.1%}   모델 {avg('model', 'lines_in'):.1%}")
+                if any(r["hybrid"] for r in rs):
+                    few = sum(r["hybrid"]["legs"] < 3 for r in rs if r["hybrid"])
+                    print(f"    합친 방식(끝은 모델, 다리 안은 규칙)  다리 수 평균 {avg('hybrid', 'legs'):.2f} · 다리 선이 몸 안 {avg('hybrid', 'lines_in'):.1%} · 다리 셋 미만 {few}장")
+                for side, name in (("rule", "규칙"), ("model", "모델"), ("hybrid", "합침")):
+                    if not any(r[side] for r in rs):
+                        continue
                     hist = np.bincount([r[side]["legs"] for r in rs if r[side]], minlength=9)
-                    print(f"    다리 수 나눔 {'규칙' if side == 'rule' else '모델'}  " + "  ".join(f"{i}개 {n}" for i, n in enumerate(hist)))
+                    print(f"    다리 수 나눔 {name}  " + "  ".join(f"{i}개 {n}" for i, n in enumerate(hist)))
+    json.dump({"radial_tips": tips}, open(CMP / "model.json", "w"))                           # 합친 방식이 쓸 모델의 다리 끝
     (ROOT / "out").mkdir(exist_ok=True)
     json.dump(result, open(ROOT / "out/compare_rule.json", "w", encoding="utf-8"), ensure_ascii=False, indent=1)
 
