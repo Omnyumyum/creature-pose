@@ -6,12 +6,14 @@
 
   형태     quad (네 발, 관절 18, 사람 정답 trainset/quad_v1 + 합성 synth_quad)
            wing (날개형, 날개 하나 기준 관절 5, 합성 synth_wing 만. 사람 정답은 아직 없다)
+           chain (사슬형, 관절 8, 합성 synth_chain 만)  ·  radial (여러 다리형, 관절 25, 합성 synth_radial 만)
   학습     걸음마다 형태를 번갈아 한 묶음씩. 입력 · 늘리기 · 히트맵은 quad_model.py 와 같다
   저장     models/<형태>_<tag>.pth 를 형태마다 하나씩, quad_model.py 의 Net 과 같은 꼴로 (등뼈대는 같은 값이 들어간다)
            → 네 발은 지금 시험 그대로: python train/quad_model.py test --tag <tag>
 
     python train/multi_model.py train --forms quad,wing --synth 5000 --tag m1     (같이 쓰기)
     python train/multi_model.py train --forms wing --synth 5000 --tag w1          (날개만 따로: 견줄 것. 네 발만 따로는 quad_model 의 v2)
+    python train/multi_model.py train --forms chain --synth 5000 --junk 0.35 --tag c1    (사슬형만 따로. 여러 다리형은 --forms radial --tag r1)
     python train/multi_model.py train --forms quad,wing --dry                     (몇 장만 넣어 끝까지 도는지 확인, 학습 아님)
     더 줄 수 있는 것: --epochs 60  --seed 0  --rot 25 (돌리기 ±도)  --arch r50 --init ap10k  --workers 0
 """
@@ -32,6 +34,8 @@ sys.path.insert(0, str(ROOT / "train"))
 import quad_model as Q  # noqa: E402
 import synth_quad  # noqa: E402
 import synth_wing  # noqa: E402
+import synth_chain  # noqa: E402
+import synth_radial  # noqa: E402
 
 IN, DEV, arg = Q.IN, Q.DEV, Q.arg
 
@@ -41,6 +45,9 @@ IN, DEV, arg = Q.IN, Q.DEV, Q.arg
 FORMS = {
     "quad": {"order": synth_quad.ORDER, "gen": synth_quad.generate, "real": ROOT / "trainset/quad_v1", "reduce": None},
     "wing": {"order": synth_wing.ORDER, "gen": synth_wing.generate, "real": None, "reduce": synth_wing.pick_one},
+    "chain": {"order": synth_chain.ORDER, "gen": synth_chain.generate, "real": None, "reduce": None},
+    # 여러 다리형은 다리 번호가 몸통 둘레 각도 순서라, 늘리기 뒤에 늘 다시 매긴다 (always)
+    "radial": {"order": synth_radial.ORDER, "gen": synth_radial.generate, "real": None, "reduce": synth_radial.order_legs, "always": True},
 }
 
 
@@ -68,7 +75,7 @@ def sample(form: str, mask: np.ndarray, joints: np.ndarray, weights: np.ndarray,
         m, pts = Q.add_junk(m, pts, rng)
     w = weights.astype(np.float32).copy()
     n = len(FORMS[form]["order"])
-    if FORMS[form]["reduce"] and len(pts) != n:
+    if FORMS[form]["reduce"] and (len(pts) != n or FORMS[form].get("always")):
         pts, w = FORMS[form]["reduce"](pts), np.ones(n, np.float32)
     w = w * ((pts >= 0) & (pts < IN)).all(axis=1)
     return (torch.from_numpy(m[None].astype(np.float32)), torch.from_numpy(Q.heatmaps(pts)), torch.from_numpy(w.astype(np.float32)),
