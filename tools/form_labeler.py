@@ -18,7 +18,9 @@
   날개형       몸통 → 머리 → 날개 뿌리 → 날개 끝. 가운데는 자동. 솟은 날개가 없으면 「날개 없음」(날개 점이 몸통에 겹친다)
                따로 보이는 날개가 둘이면 둘째 날개도 뿌리 → 끝을 찍는다(둘 다 wings 에 저장). 겹쳐서 한 덩어리로 보이면 하나로 찍는다
                관절 5개(joints)에는 하나만 들어간다: 더 긴 쪽, 비슷하면 끝이 더 왼쪽인 쪽 (합성기 pick_one 과 같은 규칙, 도구가 고른다)
-  여러 다리형  몸통을 찍고, 다리마다 뿌리 → 끝을 찍는다(가운데는 한가운데에 놓이고 끌어 고칠 수 있다). 다리는 8개까지. 번호는 내보낼 때 몸통 둘레 각도 순서로 매긴다
+  여러 다리형  몸통을 찍고, 다리마다 뿌리에서 끝까지 다리를 따라가며 찍는다(끝에서 두 번 누르기 · Space 로 마침). 다리는 8개까지
+               꼬불꼬불한 다리도 선 그대로 남는다(state.legs). 관절은 지금 서비스대로 다리마다 셋: 뿌리 · 선을 길이로 반 나눈 자리 · 끝
+               (서비스 규칙도 가운데를 뼈대 길의 한가운데에 놓는다). 번호는 내보낼 때 몸통 둘레 각도 순서로 매긴다
 조작: 누르면 점 추가, 끌면 옮김, 오른쪽 누르면 지움. S 저장하고 다음 · X 못 씀 · R 다시 · ← → 이동
 """
 
@@ -43,7 +45,7 @@ FORMS = {
 HELP = {
     "line": "몸 가운데 선을 <b>머리(주둥이)에서 꼬리 끝까지</b> 차례로 누른다. 휘어진 곳마다 하나씩. 빨간 점이 머리. 작은 고리가 저장되는 관절(선을 같은 길이로 나눈 자리).",
     "wing": "<b>몸통 → 머리 → 날개 뿌리 → 날개 끝</b> 순서로 누른다. 몸 밖으로 솟은 날개만 날개다. <b>따로 보이는 날개가 둘이면 이어서 둘째 날개 뿌리 → 끝</b>도 누른다. 겹쳐서 한 덩어리로 보이면 하나로 찍는다. 솟은 날개가 없으면 「날개 없음」.",
-    "legs": "<b>몸통</b>을 먼저 누르고, 다리마다 <b>뿌리 → 끝</b>을 누른다. 가운데 점은 끌어서 고친다. 다리는 8개까지, 순서는 상관없다.",
+    "legs": "<b>몸통</b>을 먼저 누르고, 다리마다 <b>뿌리에서 끝까지 다리를 따라가며</b> 누른다(곧은 다리는 뿌리 · 끝 둘이면 된다, 꼬불꼬불하면 휘는 곳마다). <b>끝에서 두 번 누르거나 Space</b> 로 그 다리를 마친다. 고리가 저장되는 가운데 관절. 다리는 8개까지, 순서는 상관없다.",
 }
 
 PAGE = r"""<!doctype html>
@@ -86,7 +88,14 @@ const $ = id => document.getElementById(id);
 if (MODE === "line") $("flip").style.display = "";
 if (MODE === "wing") $("nowingL").style.display = "";
 
-function blank() { return MODE === "line" ? {line: []} : MODE === "wing" ? {pts: [], nowing: false} : {body: null, legs: [], pend: null}; }
+function blank() { return MODE === "line" ? {line: []} : MODE === "wing" ? {pts: [], nowing: false} : {body: null, legs: [], cur: null}; }
+function endLeg() {                    // 찍던 다리를 끝낸다 (두 번 누르기로 끝내면 같은 자리에 점이 둘 생기므로 하나를 뺀다)
+  if (MODE !== "legs" || !st || !st.cur) return;
+  const c = st.cur, n = c.length;
+  if (n > 1 && Math.hypot(c[n - 1][0] - c[n - 2][0], c[n - 1][1] - c[n - 2][1]) < 4 / scale) c.pop();
+  if (c.length >= 2) st.legs.push(c);
+  st.cur = null; dirty = true; draw();
+}
 
 function resample(line, n) {           // 꺾은선을 길이로 n - 1 등분한 n 점
   if (line.length < 2) return [];
@@ -120,9 +129,13 @@ function joints() {                    // 지금 표시 → 저장할 관절. �
     }
     J.body = r(p[0]); J.head = r(p[1]); J.wing_root = r(root); J.wing_mid = r([(root[0] + tip[0]) / 2, (root[1] + tip[1]) / 2]); J.wing_tip = r(tip);
   } else {
-    if (!st.body || st.pend) return null;
+    if (st.cur) endLeg();
+    if (!st.body) return null;
     J.body = r(st.body);
-    for (let i = 0; i < 8; i++) ["root", "mid", "tip"].forEach((n, k) => J["leg" + (i + 1) + "_" + n] = r(i < st.legs.length ? st.legs[i][k] : st.body));
+    for (let i = 0; i < 8; i++) {               // 다리 선 → 뿌리 · 가운데(선을 길이로 반 나눈 자리) · 끝
+      const three = i < st.legs.length ? resample(st.legs[i], 3) : [st.body, st.body, st.body];
+      ["root", "mid", "tip"].forEach((n, k) => J["leg" + (i + 1) + "_" + n] = r(three[k]));
+    }
   }
   return J;
 }
@@ -132,9 +145,9 @@ function handles() {                   // 끌 수 있는 점 [점, 지울 때 �
   if (MODE === "line") st.line.forEach((p, i) => h.push([p, () => st.line.splice(i, 1)]));
   else if (MODE === "wing") st.pts.forEach((p, i) => h.push([p, () => st.pts.splice(i)]));
   else {
-    if (st.body) h.push([st.body, () => { st.body = null; st.legs = []; st.pend = null; }]);
-    st.legs.forEach((L, i) => L.forEach(p => h.push([p, () => st.legs.splice(i, 1)])));
-    if (st.pend) h.push([st.pend, () => st.pend = null]);
+    if (st.body) h.push([st.body, () => { st.body = null; st.legs = []; st.cur = null; }]);
+    st.legs.forEach((L, i) => L.forEach((p, k) => h.push([p, () => { L.splice(k, 1); if (L.length < 2) st.legs.splice(i, 1); }])));
+    if (st.cur) st.cur.forEach((p, k) => h.push([p, () => { st.cur.splice(k, 1); if (!st.cur.length) st.cur = null; }]));
   }
   return h;
 }
@@ -163,8 +176,13 @@ function draw() {
     if (!st.nowing && p.length > 5) { seg(p[4], p[5], "#f5a623"); ring([(p[4][0] + p[5][0]) / 2, (p[4][1] + p[5][1]) / 2]); }
     p.forEach((q, i) => { if (!(st.nowing && i > 1)) { dot(q, col[i]); label(q, names[i]); } });
   } else {
-    st.legs.forEach((L, i) => { seg(st.body, L[0], "#999"); seg(L[0], L[1], "#2a8cff"); seg(L[1], L[2], "#2a8cff"); dot(L[0], "#2a8cff", 5); dot(L[1], "#f5a623", 4); dot(L[2], "#e0352b", 5); label(L[2], String(i + 1)); });
-    if (st.pend) { dot(st.pend, "#2a8cff", 5); label(st.pend, "끝을 누르세요"); }
+    const leg = (L, color) => {
+      seg(st.body, L[0], "#999");
+      for (let k = 1; k < L.length; k++) seg(L[k - 1], L[k], color);
+      L.forEach((q, k) => dot(q, k === 0 ? "#2a8cff" : k === L.length - 1 ? "#e0352b" : color, k === 0 || k === L.length - 1 ? 5 : 3.5));
+    };
+    st.legs.forEach((L, i) => { leg(L, "#2a8cff"); ring(resample(L, 3)[1]); label(L[L.length - 1], String(i + 1)); });
+    if (st.cur) { leg(st.cur, "#f5a623"); label(st.cur[st.cur.length - 1], "찍는 중"); }
     if (st.body) { dot(st.body, "#1a8f3c", 8); label(st.body, "몸통"); }
   }
   const next = MODE === "wing" ? ["몸통을", "머리를", "날개 뿌리를", "날개 끝을", "(날개가 둘이면) 둘째 날개 뿌리를", "둘째 날개 끝을"][st.nowing ? 6 : st.pts.length] : null;
@@ -192,10 +210,11 @@ cv.addEventListener("mousedown", e => {
   } else if (MODE === "wing") {
     if (st.pts.length < (st.nowing ? 2 : 6)) st.pts.push(p);
   } else if (!st.body) st.body = p;
-  else if (st.pend) { st.legs.push([st.pend, [(st.pend[0] + p[0]) / 2, (st.pend[1] + p[1]) / 2], p]); st.pend = null; }
-  else if (st.legs.length < 8) st.pend = p;
+  else if (st.cur) st.cur.push(p);
+  else if (st.legs.length < 8) st.cur = [p];
   draw();
 });
+cv.addEventListener("dblclick", e => { e.preventDefault(); endLeg(); });
 window.addEventListener("mousemove", e => { if (drag) { const p = pos(e); drag[0] = p[0]; drag[1] = p[1]; dirty = true; draw(); } });
 window.addEventListener("mouseup", () => drag = null);
 
@@ -227,6 +246,7 @@ async function open(i) {
   const it = items[i];
   const r = await (await fetch("/state?id=" + encodeURIComponent(it.id))).json();
   st = r.state || blank();
+  if (MODE === "legs") { delete st.pend; if (st.cur === undefined) st.cur = null; }
   if (MODE === "wing") $("nowing").checked = !!st.nowing;
   img = new Image();
   img.onload = fit;
@@ -256,6 +276,7 @@ $("flip").onclick = () => { st.line.reverse(); dirty = true; draw(); };
 $("nowing").onchange = e => { st.nowing = e.target.checked; if (st.nowing) st.pts = st.pts.slice(0, 2); dirty = true; draw(); };
 window.addEventListener("keydown", e => {
   const k = e.key.toLowerCase();
+  if (e.key === " " || e.key === "Enter") { e.preventDefault(); endLeg(); return; }
   if (k === "s") $("save").click(); else if (k === "x") $("skip").click(); else if (k === "r") $("reset").click();
   else if (k === "f" && MODE === "line") $("flip").click();
   else if (k === "n" && MODE === "wing") { $("nowing").checked = !$("nowing").checked; $("nowing").onchange({target: $("nowing")}); }
