@@ -7,9 +7,11 @@
 
     work/venv/Scripts/python tools/form_labeler.py --form finned                                              (시험 세트)
     work/venv/Scripts/python tools/form_labeler.py --form finned --set holdout                                (안 보는 시험 세트 data/holdout: 최종 점수를 잴 때만 쓴다)
+    work/venv/Scripts/python tools/form_labeler.py --form winged --set hard                                   (어려운 그림 시험 세트 data/hard: 전형에서 벗어난 낙서. 날개형은 Creative Birds 40장)
     work/venv/Scripts/python tools/form_labeler.py --form finned --qd fish,whale,shark,dolphin --per 60       (데이터셋, 종류마다 60장)
     work/venv/Scripts/python tools/form_labeler.py --form finned --qd fish --per 60 --draft f1_s1             (모델 models/fin_f1_s1.pth 의 답을 초안으로)
     work/venv/Scripts/python tools/form_labeler.py --form finned --qd fish,whale --per 60 --skip 60           (여럿이 나눠 표시: 종류마다 앞의 60장을 건너뛰고 다음 60장)
+    work/venv/Scripts/python tools/form_labeler.py --form winged --pool cb --draft w2_s2                      (폴더 data/pool/winged/cb 의 그림에 학습용 정답. Quick, Draw! 가 아닌 바깥 낙서)
     나눠 표시하는 법은 docs/labeling.md
     → http://127.0.0.1:<포트>/   (포트는 형태와 쓰임마다 다르다. 시작할 때 찍어 준다)
 
@@ -318,8 +320,8 @@ class Source:
         cats = [c for c in arg("--qd").split(",") if c]
         self.qd = {}
         which = arg("--set", "testset")                    # testset = 고치는 용도, holdout = 안 보는 용도 (tools/build_holdout.py)
-        if which not in ("testset", "holdout"):
-            sys.exit("--set 은 testset 또는 holdout")
+        if which not in ("testset", "holdout", "hard"):
+            sys.exit("--set 은 testset · holdout · hard")
         self.which = which
         test = ROOT / "data" / which / form
         if cats:
@@ -341,6 +343,10 @@ class Source:
             for f in self.folder.glob("labels_*.json"):
                 done |= {k for k, v in json.loads(f.read_text(encoding="utf-8")).items() if v.get("done") or v.get("use") is False}
             self.ids = [k for k in self.ids if k not in done]
+        elif arg("--pool"):                                # 폴더에 모아 둔 그림에 학습용 정답을 표시한다 (Quick, Draw! 가 아닌 바깥 낙서)
+            self.which, self.pool = "pool", arg("--pool")
+            self.folder = ROOT / "data/pool" / form / self.pool
+            self.ids = sorted(p.name for p in self.folder.glob("*.png"))
         else:
             self.folder = test
             self.ids = sorted(p.name for p in test.glob("*.png"))
@@ -348,7 +354,7 @@ class Source:
         self.path = self.folder / "labels.json"
         self.labels = json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else {}
         self.draft_tag, self.net = arg("--draft"), None
-        if self.draft_tag and not cats:
+        if self.draft_tag and not cats and self.which != "pool":
             sys.exit("--draft 는 데이터셋 표시(--qd)에만 쓴다. 시험 세트는 모델 초안 없이 표시한다")
 
     def image(self, i: str) -> bytes:
@@ -367,7 +373,7 @@ class Source:
         if J and self.mode == "wing":                      # 옛 날개형 도구(wing_labeler.py)로 표시한 것
             same = J["wing_root"] == J["body"] and J["wing_tip"] == J["body"]
             return {"pts": [J["body"], J["head"]] + ([] if same else [J["wing_root"], J["wing_tip"]]), "nowing": same}
-        return self.draft(i) if i in self.qd and self.draft_tag else None
+        return self.draft(i) if (i in self.qd or self.which == "pool") and self.draft_tag else None
 
     def draft(self, i: str) -> dict | None:
         """모델의 답을 표시 꼴로. 사람이 고쳐서 저장한다"""
@@ -380,7 +386,11 @@ class Source:
             sd = torch.load(ROOT / f"models/{self.prefix}_{self.draft_tag}.pth", map_location="cpu", weights_only=True)
             self.net = Q.Net(sd["out.weight"].shape[0], pretrained=False).eval()
             self.net.load_state_dict(sd)
-        mask = doodle_mask(qd.render(self.qd[i], "thick")[0])
+        if i in self.qd:
+            mask = doodle_mask(qd.render(self.qd[i], "thick")[0])
+        else:
+            import cv2
+            mask = doodle_mask(cv2.imread(str(self.folder / i)))
         if mask.sum() < 400:
             return None
         M = Q.base_matrix(mask)
@@ -404,6 +414,8 @@ class Source:
         if body["id"] in self.qd:
             d = self.qd[body["id"]]
             rec.update(cat=d["cat"], key=str(d["key"]), source="Quick, Draw! (Google, CC BY 4.0)", draft=self.draft_tag or None)
+        if self.which == "pool":
+            rec.update(pool=self.pool, draft=self.draft_tag or None)
         self.labels[body["id"]] = rec
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps(self.labels, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -417,7 +429,7 @@ def main() -> None:
     src = Source(form)
     if not src.ids:
         sys.exit(f"그림이 없다: {src.folder} (시험 세트는 tools/build_formset.py 로 모은다. 데이터셋은 --qd 종류, 쓸 만한 것: {', '.join(FORMS[form][5])})")
-    title = f"{FORMS[form][4]} 정답 표시 · " + ("데이터셋(Quick, Draw!)" if src.qd else "안 보는 시험 세트" if src.which == "holdout" else "시험 세트")
+    title = f"{FORMS[form][4]} 정답 표시 · " + ("데이터셋(Quick, Draw!)" if src.qd else f"학습용 그림 모음({src.pool})" if src.which == "pool" else "안 보는 시험 세트" if src.which == "holdout" else "어려운 그림 시험 세트" if src.which == "hard" else "시험 세트")
     page = (PAGE.replace("__TITLE__", title).replace("__HELP__", HELP[src.mode]).replace("__MODE__", src.mode)
             .replace("__ORDER__", json.dumps(src.order))).encode("utf-8")
 
@@ -456,7 +468,7 @@ def main() -> None:
             else:
                 self.send_error(404)
 
-    port = FORMS[form][3] + (10 if src.qd else 20 if src.which == "holdout" else 0)
+    port = FORMS[form][3] + (10 if src.qd else 20 if src.which == "holdout" else 30 if src.which == "hard" else 40 if src.which == "pool" else 0)
     print(f"{title}: 그림 {len(src.ids)}장 · 이미 표시 {sum(1 for k in src.ids if (src.labels.get(k) or {}).get('done'))}장 → {src.path}", flush=True)
     print(f"http://127.0.0.1:{port}/", flush=True)
     ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
