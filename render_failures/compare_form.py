@@ -23,7 +23,8 @@ HERE = Path(__file__).parent
 REPO = HERE.parent
 BONES = {"winged": [("body", "head"), ("body", "wing1_root"), ("wing1_root", "wing1_mid"), ("wing1_mid", "wing1_tip"),
                     ("body", "wing2_root"), ("wing2_root", "wing2_mid"), ("wing2_mid", "wing2_tip")],
-         "finned": [("head", "b1"), ("b1", "b2"), ("b2", "b3"), ("b3", "tail")]}
+         "finned": [("head", "b1"), ("b1", "b2"), ("b2", "b3"), ("b3", "tail")],
+         "chain": [("head", "b1"), ("b1", "b2"), ("b2", "b3"), ("b3", "b4"), ("b4", "b5"), ("b5", "b6"), ("b6", "tail")]}
 KINDS = ["분석 실패", "기본 뼈대", "렌더 실패", "칸 가장자리 닿음", "넓이 변함", "거의 안 움직임"]
 
 
@@ -31,8 +32,8 @@ def images(form: str) -> list[Path]:
     if str(HERE) not in sys.path:
         sys.path.insert(0, str(HERE))
     import collect as C
-    if form == "finned":                                  # 시험 세트 폴더에 직접 그린 물고기(own_00)도 들어 있다
-        return sorted((REPO / "data/testset/finned").glob("*.png"))
+    if form in ("finned", "chain"):                       # 시험 세트 폴더에 직접 그린 그림(own_NN)도 들어 있다
+        return sorted((REPO / "data/testset" / form).glob("*.png"))
     return list(C.SETS[form])
 
 
@@ -134,6 +135,18 @@ def report(form: str, want: list[str]) -> None:
                 ok, tot = ok + sum(best), tot + len(best)
             row.append(ok / max(tot, 1))
         print(f"PCK@0.2 정답 있는 그림 {len(gk)}장:  " + "  ".join(f"{n} {v:.1%}" for n, v in zip(names, row)))
+        if form in ("finned", "chain"):                    # 몸 가운데 선 형태: 머리 · 꼬리를 뒤바꾼 그림 수와, 뒤바뀜을 봐줬을 때의 점수
+            order = [a for a, _ in BONES[form]] + ["tail"]
+            for n in names:
+                ok = tot = rev = 0
+                for k in gk:
+                    G, J = labels[k]["joints"], res[n][k].get("joints") or {}
+                    size = float(np.hypot(max(p[0] for p in G.values()) - min(p[0] for p in G.values()), max(p[1] for p in G.values()) - min(p[1] for p in G.values()))) or 1.0
+                    e = [[float(np.hypot(J[b][0] - G[a][0], J[b][1] - G[a][1])) / size if b in J else 9.0 for a, b in zip(order, o)] for o in (order, order[::-1])]
+                    rev += sum(e[1]) < sum(e[0])
+                    best = min(e, key=sum)
+                    ok, tot = ok + sum(v <= 0.2 for v in best), tot + len(best)
+                print(f"   {n}: 머리 · 꼬리가 뒤바뀐 그림 {rev}/{len(gk)}, 뒤바뀜을 봐줬을 때 PCK@0.2 {ok / max(tot, 1):.1%}")
     else:
         print("정답 있는 그림이 없어 PCK 는 재지 않았다 (tools/form_labeler.py --form " + form + ")")
     if form == "winged":
