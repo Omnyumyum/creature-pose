@@ -10,3 +10,6 @@ venv/
 .env
 **/.env
 *.key
+# 이용 조건이 확인되지 않은 바깥 자료에서 뽑은 학습 묶음 (Creative Birds 등, docs/references.md)
+trainset/wing_cb*/
+trainset/*_ext*/
