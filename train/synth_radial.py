@@ -28,6 +28,7 @@ import numpy as np
 LEGS = 8
 ORDER = ["body"] + [f"leg{i}_{p}" for i in range(1, LEGS + 1) for p in ("root", "mid", "tip")]
 S = 448
+RADIAL = int(sys.argv[sys.argv.index("--radial") + 1]) if "--radial" in sys.argv else 1      # 꼴 묶음. 1 = 문어 · 해파리 · 별, 2 = 거미 · 게를 더함(2026-12-01)
 
 
 def order_legs(pts: np.ndarray) -> np.ndarray:
@@ -111,10 +112,109 @@ def _star(rng: np.random.Generator):  # noqa: ANN202
     return m, legs
 
 
+def _bent(m: np.ndarray, pts, w: float):  # noqa: ANN001, ANN202
+    """꺾은선 다리(가는 선)를 칠하고 (뿌리, 길의 한가운데, 끝)을 돌려준다"""
+    pts = np.array(pts, float)
+    cv2.polylines(m, [np.round(pts * 4).astype(np.int32)], False, 255, max(2, int(round(w))), cv2.LINE_AA, shift=2)
+    seg = np.hypot(*np.diff(pts, axis=0).T)
+    acc = np.r_[0, np.cumsum(seg)]
+    t = acc[-1] / 2
+    i = int(np.clip(np.searchsorted(acc, t), 1, len(pts) - 1))
+    mid = pts[i - 1] + (t - acc[i - 1]) / max(acc[i] - acc[i - 1], 1e-6) * (pts[i] - pts[i - 1])
+    return pts[0], mid, pts[-1]
+
+
+def _spider(rng: np.random.Generator):  # noqa: ANN202
+    """거미: 둥근 몸(+ 작은 머리) + 가는 다리 여럿. 다리는 곧거나 한 번 꺾인다 (2026-12-01, 사람 정답에서 모델이 규칙보다 낮던 꼴)"""
+    u = rng.uniform
+    m = np.zeros((S, S), np.uint8)
+    cx, cy = S / 2 + u(-20, 20), S / 2 + u(-20, 20)
+    a = u(28, 60)
+    b = a * u(0.75, 1.3)
+    cv2.ellipse(m, (int(cx), int(cy)), (int(a), int(b)), 0, 0, 360, 255, -1)
+    if rng.random() < 0.5:                                        # 머리(앞몸): 위나 옆에 붙은 작은 덩어리. 다리가 아니다
+        ha = math.radians(u(0, 360))
+        hr = a * u(0.4, 0.7)
+        cv2.circle(m, (int(cx + math.cos(ha) * (a + hr * 0.5)), int(cy + math.sin(ha) * (b + hr * 0.5))), int(hr), 255, -1)
+    k = int(rng.choice([4, 5, 6, 7, 8], p=[0.1, 0.1, 0.25, 0.15, 0.4]))
+    w = u(4, 10)
+    around = rng.random() < 0.35                                  # 사방으로 뻗음 · 양옆으로 뻗음
+    side = [(-1 if i % 2 == 0 else 1) for i in range(k)]
+    legs = []
+    for i in range(k):
+        if around:
+            deg = 360 * (i + u(0.2, 0.8)) / k
+        else:
+            row = i // 2
+            rows = (k + 1) // 2
+            deg = (-55 + 110 * (row + 0.5) / rows + u(-8, 8)) if side[i] > 0 else (180 - (-55 + 110 * (row + 0.5) / rows + u(-8, 8)))
+        d = np.array([math.cos(math.radians(deg)), math.sin(math.radians(deg))])
+        start = np.array([cx + d[0] * a * 0.9, cy + d[1] * b * 0.9])
+        ln = a * u(1.2, 3.0)
+        if rng.random() < 0.6:                                    # 한 번 꺾임: 밖으로 뻗다가 아래(또는 바깥)로
+            knee = start + d * ln * u(0.35, 0.6) + [0, -ln * u(0.0, 0.3)]
+            turn = math.radians(deg + (1 if d[0] >= 0 else -1) * u(20, 70))
+            tip = knee + ln * u(0.4, 0.7) * np.array([math.cos(turn), math.sin(turn)])
+            legs.append(_bent(m, [start, knee, tip], w))
+        else:
+            legs.append(_bent(m, [start, start + d * ln], w))
+    return m, legs
+
+
+def _crab(rng: np.random.Generator):  # noqa: ANN202
+    """게: 옆으로 넓은 몸 + 양옆의 가는 다리 + 위 앞쪽의 집게 둘(집게도 다리로 센다). 눈자루는 짧은 선(다리가 아니다) (2026-12-01)"""
+    u = rng.uniform
+    m = np.zeros((S, S), np.uint8)
+    cx, cy = S / 2 + u(-15, 15), S / 2 + u(-10, 30)
+    a = u(50, 95)
+    b = a * u(0.45, 0.8)
+    cv2.ellipse(m, (int(cx), int(cy)), (int(a), int(b)), 0, 0, 360, 255, -1)
+    w = u(4, 10)
+    legs = []
+    claws = 2 if rng.random() < 0.85 else int(rng.choice([0, 1]))
+    for e in ((-1, 1) if claws == 2 else (1,) if claws == 1 else ()):
+        start = np.array([cx + e * a * u(0.55, 0.9), cy - b * u(0.3, 0.8)])
+        ln = a * u(0.6, 1.4)
+        ang = math.radians(-90 + e * u(10, 75))
+        elbow = start + ln * u(0.45, 0.7) * np.array([math.cos(ang), math.sin(ang)])
+        ang2 = math.radians(-90 + e * u(-50, 40))
+        tip = elbow + ln * u(0.35, 0.6) * np.array([math.cos(ang2), math.sin(ang2)])
+        leg = _bent(m, [start, elbow, tip], w * u(1.0, 1.8))
+        cr = ln * u(0.12, 0.28)                                   # 집게 끝의 덩어리 · 벌어진 집게
+        if rng.random() < 0.6:
+            cv2.ellipse(m, (int(tip[0]), int(tip[1])), (int(cr * u(1.0, 1.6)), int(cr)), u(0, 180), 0, 360, 255, -1)
+        else:
+            for da in (-0.5, 0.5):
+                q = tip + cr * 2.0 * np.array([math.cos(ang2 + da), math.sin(ang2 + da)])
+                cv2.line(m, (int(tip[0]), int(tip[1])), (int(q[0]), int(q[1])), 255, max(2, int(w)), cv2.LINE_AA)
+        legs.append(leg)
+    per = int(rng.choice([1, 2, 3, 4], p=[0.1, 0.3, 0.4, 0.2]))
+    per = min(per, (LEGS - len(legs)) // 2)
+    for e in (-1, 1):
+        for i in range(per):
+            fx = 0.95 - 0.5 * (i + u(0.2, 0.8)) / max(per, 1)
+            start = np.array([cx + e * a * fx, cy + b * math.sqrt(max(0.0, 1 - fx * fx)) * u(0.3, 0.95)])
+            ln = a * u(0.6, 1.5)
+            out = math.radians(u(-20, 35))
+            knee = start + ln * u(0.4, 0.6) * np.array([e * math.cos(out), math.sin(out)])
+            down = math.radians(u(40, 100))
+            tip = knee + ln * u(0.4, 0.7) * np.array([e * math.cos(down), math.sin(down)])
+            legs.append(_bent(m, [start, knee, tip] if rng.random() < 0.75 else [start, tip], w))
+    if rng.random() < 0.6:                                        # 눈자루
+        for e in (-1, 1):
+            t = np.array([cx + e * a * u(0.15, 0.4), cy - b * 0.9])
+            cv2.line(m, (int(t[0]), int(t[1])), (int(t[0] + e * u(0, 6)), int(t[1] - b * u(0.25, 0.6))), 255, max(2, int(w * 0.8)), cv2.LINE_AA)
+    return m, legs
+
+
 def generate(rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray]:
     """(마스크 bool SxS, 관절 25x2: 몸통 + 다리 후보 8개. 번호 매기기는 order_legs)"""
     kind = rng.random()
-    m, legs = (_octopus if kind < 0.5 else _jelly if kind < 0.75 else _star)(rng)
+    if RADIAL == 2:
+        maker = _octopus if kind < 0.3 else _jelly if kind < 0.42 else _star if kind < 0.6 else _spider if kind < 0.82 else _crab
+    else:
+        maker = _octopus if kind < 0.5 else _jelly if kind < 0.75 else _star
+    m, legs = maker(rng)
     dt = cv2.distanceTransform((m > 127).astype(np.uint8), cv2.DIST_L2, 5)
     by, bx = np.unravel_index(int(np.argmax(dt)), dt.shape)
     body = np.array([bx, by], float)
