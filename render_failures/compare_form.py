@@ -93,6 +93,12 @@ def report(form: str, want: list[str]) -> None:
     src = {p.stem: p for p in paths}
     keys = [k for k in src if all(k in res[n] for n in names)]
 
+    def bones_of(J: dict) -> list:
+        if form != "chain":
+            return BONES[form]
+        order = ["head"] + sorted((n for n in J if n.startswith("b")), key=lambda n: int(n[1:])) + ["tail"]
+        return list(zip(order, order[1:]))
+
     def in_body(k: str, J: dict) -> tuple[float, float]:
         """관절 · 뼈 선 위 점이 몸(진한 부분에서 긴 변의 4% 안, 그리고 닫힌 선의 안쪽) 안에 있는 비율"""
         g = cv2.imread(str(src[k]), cv2.IMREAD_GRAYSCALE)
@@ -106,7 +112,7 @@ def report(form: str, want: list[str]) -> None:
             x, y = int(round(p[0])), int(round(p[1]))
             return 0 <= y < body.shape[0] and 0 <= x < body.shape[1] and bool(body[y, x])
         pts = [inside(p) for p in J.values()]
-        line = [inside((J[a][0] + s * (J[b][0] - J[a][0]), J[a][1] + s * (J[b][1] - J[a][1]))) for a, b in BONES[form] if a in J and b in J for s in np.linspace(0, 1, 9)]
+        line = [inside((J[a][0] + s * (J[b][0] - J[a][0]), J[a][1] + s * (J[b][1] - J[a][1]))) for a, b in bones_of(J) if a in J and b in J for s in np.linspace(0, 1, 9)]
         return (float(np.mean(pts)) if pts else 0.0), (float(np.mean(line)) if line else 0.0)
 
     print(f"{form} 그림 {len(keys)}장 · 서버 {names}\n")
@@ -168,11 +174,17 @@ def report(form: str, want: list[str]) -> None:
             row.append(ok / max(tot, 1))
         print(f"PCK@0.2 정답 있는 그림 {len(gk)}장:  " + "  ".join(f"{n} {v:.1%}" for n, v in zip(names, row)))
         if form in ("finned", "chain"):                    # 몸 가운데 선 형태: 머리 · 꼬리를 뒤바꾼 그림 수와, 뒤바뀜을 봐줬을 때의 점수
-            order = [a for a, _ in BONES[form]] + ["tail"]
             for n in names:
                 ok = tot = rev = 0
                 for k in gk:
                     G, J = labels[k]["joints"], res[n][k].get("joints") or {}
+                    order = [a for a, _ in bones_of(J)] + ["tail"]
+                    line = (labels[k].get("state") or {}).get("line")
+                    if form == "chain" and line and len(order) != len(G):      # 관절 수가 다르면 찍어 둔 선을 그 수로 다시 나눈다
+                        P = np.array(line, float)
+                        acc = np.r_[0, np.cumsum(np.hypot(*np.diff(P, axis=0).T))]
+                        t = np.linspace(0, acc[-1], len(order))
+                        G = {o: [float(np.interp(v, acc, P[:, 0])), float(np.interp(v, acc, P[:, 1]))] for o, v in zip(order, t)}
                     size = float(np.hypot(max(p[0] for p in G.values()) - min(p[0] for p in G.values()), max(p[1] for p in G.values()) - min(p[1] for p in G.values()))) or 1.0
                     e = [[float(np.hypot(J[b][0] - G[a][0], J[b][1] - G[a][1])) / size if b in J else 9.0 for a, b in zip(order, o)] for o in (order, order[::-1])]
                     rev += sum(e[1]) < sum(e[0])
@@ -197,7 +209,7 @@ def report(form: str, want: list[str]) -> None:
             small = cv2.resize(img, None, fx=f, fy=f)
             c[:small.shape[0], :small.shape[1]] = cv2.addWeighted(small, 0.6, np.full_like(small, 255), 0.4, 0)
             J = r.get("joints") or {}
-            for a, b in BONES[form]:
+            for a, b in bones_of(J):
                 if a in J and b in J:
                     cv2.line(c, (int(J[a][0] * f), int(J[a][1] * f)), (int(J[b][0] * f), int(J[b][1] * f)), (60, 170, 0) if "wing2" in b else (255, 160, 40), 2, cv2.LINE_AA)
             for jn, q in J.items():
