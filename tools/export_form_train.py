@@ -21,7 +21,7 @@ sys.path[:0] = [str(ROOT / "quad_pseudo"), str(ROOT / "tools"), str(ROOT / "trai
 import qd  # noqa: E402
 import synth_radial  # noqa: E402
 from build_wingset import fetch  # noqa: E402
-from form_labeler import FORMS, arg  # noqa: E402
+from form_labeler import FORMS, arg, heldout  # noqa: E402
 from look_cr import doodle_mask  # noqa: E402
 
 
@@ -38,8 +38,12 @@ def main() -> None:
     out = ROOT / "trainset" / name
     (out / "masks").mkdir(parents=True, exist_ok=True)
     cache, items = {}, []
+    skip, dropped = heldout(form), 0                       # 시험 세트(고치는 것 · 안 보는 것)의 낙서는 학습에 넣지 않는다
     for key, rec in labels.items():
         if not (rec.get("done") and rec.get("use") and rec.get("joints") and rec.get("cat")):
+            continue
+        if rec["key"] in skip:
+            dropped += 1
             continue
         cat = rec["cat"]
         if cat not in cache:
@@ -57,7 +61,7 @@ def main() -> None:
                       "mask": f"masks/{key}.png", "joints": np.round(pts, 1).tolist(), "weights": [1.0] * len(order)})
     json.dump({"order": order, "note": "Quick, Draw! (Google, CC BY 4.0) 낙서에 사람이 표시한 정답 (tools/form_labeler.py)", "items": items},
               open(out / "labels.json", "w", encoding="utf-8"), ensure_ascii=False)
-    print(f"{len(items)}장 → trainset/{name}/")
+    print(f"{len(items)}장 → trainset/{name}/" + (f"  (시험 세트와 겹쳐 뺀 그림 {dropped}장)" if dropped else ""))
 
 
 if __name__ == "__main__":

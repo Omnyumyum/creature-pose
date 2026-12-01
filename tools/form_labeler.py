@@ -6,6 +6,7 @@
                그림 파일을 미리 만들지 않는다. 시험 세트에 들어간 낙서는 빼고 띄운다. 끝나면 tools/export_form_train.py 로 학습 묶음을 만든다.
 
     work/venv/Scripts/python tools/form_labeler.py --form finned                                              (시험 세트)
+    work/venv/Scripts/python tools/form_labeler.py --form finned --set holdout                                (안 보는 시험 세트 data/holdout: 최종 점수를 잴 때만 쓴다)
     work/venv/Scripts/python tools/form_labeler.py --form finned --qd fish,whale,shark,dolphin --per 60       (데이터셋, 종류마다 60장)
     work/venv/Scripts/python tools/form_labeler.py --form finned --qd fish --per 60 --draft f1_s1             (모델 models/fin_f1_s1.pth 의 답을 초안으로)
     work/venv/Scripts/python tools/form_labeler.py --form finned --qd fish,whale --per 60 --skip 60           (여럿이 나눠 표시: 종류마다 앞의 60장을 건너뛰고 다음 60장)
@@ -296,6 +297,18 @@ def arg(name: str, default: str = "") -> str:
     return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default
 
 
+def heldout(form: str) -> set:
+    """학습에 넣으면 안 되는 낙서 번호: docs/heldout_keys.json(저장소에 있어 어느 PC 에서나 같다) + 이 PC 의 시험 세트 폴더"""
+    keys = set()
+    f = ROOT / "docs/heldout_keys.json"
+    if f.exists():
+        for part in (json.loads(f.read_text(encoding="utf-8"))["forms"].get(form) or {}).values():
+            keys |= set(part)
+    for which in ("testset", "holdout"):
+        keys |= {q.stem.split("_")[-1] for q in (ROOT / "data" / which / form).glob("qd_*.png")}
+    return keys
+
+
 class Source:
     """그림 목록 · 그림 한 장 · 정답 파일. 시험 세트(폴더)와 데이터셋(Quick, Draw!)이 같은 꼴로 보이게 한다"""
 
@@ -304,13 +317,17 @@ class Source:
         self.mode, self.order, self.prefix = FORMS[form][0], FORMS[form][1], FORMS[form][2]
         cats = [c for c in arg("--qd").split(",") if c]
         self.qd = {}
-        test = ROOT / "data/testset" / form
+        which = arg("--set", "testset")                    # testset = 고치는 용도, holdout = 안 보는 용도 (tools/build_holdout.py)
+        if which not in ("testset", "holdout"):
+            sys.exit("--set 은 testset 또는 holdout")
+        self.which = which
+        test = ROOT / "data" / which / form
         if cats:
             import random
 
             import qd
             from build_wingset import fetch
-            held = {p.stem.split("_")[-1] for p in test.glob("qd_*.png")}            # 시험 세트에 들어간 낙서는 뺀다
+            held = heldout(form)                             # 시험 세트 둘(고치는 것 · 안 보는 것)에 들어간 낙서는 뺀다
             per, skip, rng = int(arg("--per", "60")), int(arg("--skip", "0")), random.Random(1130)
             for c in cats:
                 fetch(c)
@@ -400,7 +417,7 @@ def main() -> None:
     src = Source(form)
     if not src.ids:
         sys.exit(f"그림이 없다: {src.folder} (시험 세트는 tools/build_formset.py 로 모은다. 데이터셋은 --qd 종류, 쓸 만한 것: {', '.join(FORMS[form][5])})")
-    title = f"{FORMS[form][4]} 정답 표시 · " + ("데이터셋(Quick, Draw!)" if src.qd else "시험 세트")
+    title = f"{FORMS[form][4]} 정답 표시 · " + ("데이터셋(Quick, Draw!)" if src.qd else "안 보는 시험 세트" if src.which == "holdout" else "시험 세트")
     page = (PAGE.replace("__TITLE__", title).replace("__HELP__", HELP[src.mode]).replace("__MODE__", src.mode)
             .replace("__ORDER__", json.dumps(src.order))).encode("utf-8")
 
@@ -439,7 +456,7 @@ def main() -> None:
             else:
                 self.send_error(404)
 
-    port = FORMS[form][3] + (10 if src.qd else 0)
+    port = FORMS[form][3] + (10 if src.qd else 20 if src.which == "holdout" else 0)
     print(f"{title}: 그림 {len(src.ids)}장 · 이미 표시 {sum(1 for k in src.ids if (src.labels.get(k) or {}).get('done'))}장 → {src.path}", flush=True)
     print(f"http://127.0.0.1:{port}/", flush=True)
     ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()

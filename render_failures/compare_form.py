@@ -8,6 +8,7 @@
 
     work/venv/Scripts/python render_failures/compare_form.py run winged rule 8021        (model 8022 도, 지느러미형은 finned)
     work/venv/Scripts/python render_failures/compare_form.py report winged rule model    → 표 + render_failures/out/cmp_winged/sheet_*.png
+    안 보는 시험 세트(data/holdout, tools/build_holdout.py)로 잴 때는 앞에 CMP_SET=holdout 을 붙인다. 결과는 out/cmp_<형태>_holdout/ 에 따로 쌓인다
 """
 from __future__ import annotations
 
@@ -26,6 +27,8 @@ BONES = {"winged": [("body", "head"), ("body", "wing1_root"), ("wing1_root", "wi
          "finned": [("head", "b1"), ("b1", "b2"), ("b2", "b3"), ("b3", "tail")],
          "chain": [("head", "b1"), ("b1", "b2"), ("b2", "b3"), ("b3", "b4"), ("b4", "b5"), ("b5", "b6"), ("b6", "tail")]}
 BONES["radial"] = [(a, b) for i in range(1, 9) for a, b in (("body", f"leg{i}_root"), (f"leg{i}_root", f"leg{i}_mid"), (f"leg{i}_mid", f"leg{i}_tip"))]
+SET = os.environ.get("CMP_SET", "testset")               # testset = 고치는 용도, holdout = 안 보는 용도(최종 점수만). 결과 폴더도 따로
+TAG = "" if SET == "testset" else f"_{SET}"
 KINDS = ["분석 실패", "기본 뼈대", "렌더 실패", "칸 가장자리 닿음", "넓이 변함", "거의 안 움직임"]
 
 
@@ -33,8 +36,8 @@ def images(form: str) -> list[Path]:
     if str(HERE) not in sys.path:
         sys.path.insert(0, str(HERE))
     import collect as C
-    if form in ("finned", "chain", "radial"):             # 시험 세트 폴더에 직접 그린 그림(own_NN)도 들어 있다
-        return sorted((REPO / "data/testset" / form).glob("*.png"))
+    if SET != "testset" or form in ("finned", "chain", "radial"):      # 시험 세트 폴더에 직접 그린 그림(own_NN)도 들어 있다
+        return sorted((REPO / "data" / SET / form).glob("*.png"))
     return list(C.SETS[form])
 
 
@@ -44,7 +47,7 @@ def run(form: str, name: str, port: str) -> None:
     import collect as C
     from PIL import Image
 
-    out = HERE / "out" / f"cmp_{form}" / name
+    out = HERE / "out" / f"cmp_{form}{TAG}" / name
     out.mkdir(parents=True, exist_ok=True)
     rp = out / "results.json"
     results = json.loads(rp.read_text(encoding="utf-8")) if rp.exists() else {}
@@ -82,7 +85,7 @@ def report(form: str, want: list[str]) -> None:
     import numpy as np
     from report import flags
 
-    out = HERE / "out" / f"cmp_{form}"
+    out = HERE / "out" / f"cmp_{form}{TAG}"
     res = {n: json.loads((out / n / "results.json").read_text(encoding="utf-8")) for n in want if (out / n / "results.json").exists()}
     names = list(res)
     src = {p.stem: p for p in paths}
@@ -114,7 +117,7 @@ def report(form: str, want: list[str]) -> None:
     print(f"{'관절이 몸 안':19s}" + "".join(f"{np.mean([a for a, _ in ink[n]]):>10.1%}" for n in names))
     print(f"{'뼈 선이 몸 안':19s}" + "".join(f"{np.mean([b for _, b in ink[n]]):>10.1%}" for n in names))
     # 정답이 있는 그림(tools/form_labeler.py 로 표시한 data/testset/<형태>/labels.json): PCK@0.2. 거리 / 정답 관절을 감싼 상자의 대각선
-    lp = REPO / "data/testset" / form / "labels.json"
+    lp = REPO / "data" / SET / form / "labels.json"
     labels = {k[:-4]: v for k, v in json.loads(lp.read_text(encoding="utf-8")).items() if v.get("use") and v.get("joints")} if lp.exists() else {}
     gk = [k for k in keys if k in labels]
     if gk and form == "radial":
