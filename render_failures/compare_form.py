@@ -25,6 +25,7 @@ BONES = {"winged": [("body", "head"), ("body", "wing1_root"), ("wing1_root", "wi
                     ("body", "wing2_root"), ("wing2_root", "wing2_mid"), ("wing2_mid", "wing2_tip")],
          "finned": [("head", "b1"), ("b1", "b2"), ("b2", "b3"), ("b3", "tail")],
          "chain": [("head", "b1"), ("b1", "b2"), ("b2", "b3"), ("b3", "b4"), ("b4", "b5"), ("b5", "b6"), ("b6", "tail")]}
+BONES["radial"] = [(a, b) for i in range(1, 9) for a, b in (("body", f"leg{i}_root"), (f"leg{i}_root", f"leg{i}_mid"), (f"leg{i}_mid", f"leg{i}_tip"))]
 KINDS = ["분석 실패", "기본 뼈대", "렌더 실패", "칸 가장자리 닿음", "넓이 변함", "거의 안 움직임"]
 
 
@@ -32,7 +33,7 @@ def images(form: str) -> list[Path]:
     if str(HERE) not in sys.path:
         sys.path.insert(0, str(HERE))
     import collect as C
-    if form in ("finned", "chain"):                       # 시험 세트 폴더에 직접 그린 그림(own_NN)도 들어 있다
+    if form in ("finned", "chain", "radial"):             # 시험 세트 폴더에 직접 그린 그림(own_NN)도 들어 있다
         return sorted((REPO / "data/testset" / form).glob("*.png"))
     return list(C.SETS[form])
 
@@ -116,7 +117,33 @@ def report(form: str, want: list[str]) -> None:
     lp = REPO / "data/testset" / form / "labels.json"
     labels = {k[:-4]: v for k, v in json.loads(lp.read_text(encoding="utf-8")).items() if v.get("use") and v.get("joints")} if lp.exists() else {}
     gk = [k for k in keys if k in labels]
-    if gk:
+    if gk and form == "radial":
+        # 여러 다리형: 다리 번호는 뜻이 없으므로 정답 다리와 예측 다리를 끝 자리로 짝지은 뒤 센다. 짝 없는 정답 다리는 틀린 것
+        def legs_of(J: dict) -> list:
+            b = J.get("body")
+            L = [[J[f"leg{i}_{part}"] for part in ("root", "mid", "tip")] for i in range(1, 9) if f"leg{i}_tip" in J]
+            return [x for x in L if b and np.hypot(x[2][0] - b[0], x[2][1] - b[1]) > 2.0]
+        for n in names:
+            ok = tot = bok = lg = lp = same = 0
+            for k in gk:
+                G, J = labels[k]["joints"], res[n][k].get("joints") or {}
+                xs, ys = [q[0] for q in G.values()], [q[1] for q in G.values()]
+                size = float(np.hypot(max(xs) - min(xs), max(ys) - min(ys))) or 1.0
+                gl, pl = legs_of(G), legs_of(J)
+                bok += bool(J.get("body")) and float(np.hypot(J["body"][0] - G["body"][0], J["body"][1] - G["body"][1])) / size <= 0.2
+                free = list(range(len(pl)))
+                pairs = sorted(((float(np.hypot(g[2][0] - pl[j][2][0], g[2][1] - pl[j][2][1])), i, j) for i, g in enumerate(gl) for j in free))
+                used_g, used_p = set(), set()
+                for dist, i, j in pairs:                     # 가까운 짝부터 차례로
+                    if i in used_g or j in used_p:
+                        continue
+                    used_g.add(i)
+                    used_p.add(j)
+                    ok += sum(float(np.hypot(a[0] - b[0], a[1] - b[1])) / size <= 0.2 for a, b in zip(gl[i], pl[j]))
+                tot += 3 * len(gl)
+                lg, lp, same = lg + len(gl), lp + len(pl), same + (len(gl) == len(pl))
+            print(f"   {n}: PCK@0.2 다리 관절 {ok / max(tot, 1):.1%} · 몸통 {bok / len(gk):.1%} · 전체 {(ok + bok) / max(tot + len(gk), 1):.1%}   다리 수 정답 {lg} / 예측 {lp}, 다리 수가 같은 그림 {same}/{len(gk)}")
+    elif gk:
         alias = {"wing_root": "wing1_root", "wing_mid": "wing1_mid", "wing_tip": "wing1_tip"}      # 정답은 날개 하나, 서비스는 날개 1 · 2 (같은 값)
         row = []
         for n in names:
