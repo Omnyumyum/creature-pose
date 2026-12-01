@@ -44,3 +44,13 @@
 | Animal Pose Dataset | 개 · 고양이 · 소 · 말 · 양, 관절 20점 | 아이들이 자주 그리는 동물과 겹친다. AP-10K 결과를 본 뒤 |
 | AwA Pose | 네 발 35종 약 1만 장, 관절 39점 | AP-10K 와 역할이 겹쳐 지금은 보류 |
 | AI Hub 가축 행동 영상 (dataSetSn=145) | 축사의 소 · 돼지 · 닭 사진, 소 · 돼지만 관절 | 닭은 관절이 없어 날개형에 못 쓴다. 네 발도 축사 카메라 각도라 기대가 작다. 내국인만 신청 |
+
+## 낙서 데이터셋 (2026-12-01)
+
+동물 낙서에 관절 정답까지 붙은 데이터셋은 찾지 못했다(동물 관절 데이터셋은 모두 사진). 낙서 자체와 부위 표시를 가져다 관절 정답을 만든다.
+
+| 자료 | 무엇 | 이용 조건 | 우리 쪽 |
+|---|---|---|---|
+| Quick, Draw! (Google) | 345종류, 5천만 장 | CC BY 4.0 | 시험 세트 · 표시 도구 · 자동 정답에 쓰는 중 |
+| Creative Birds · Creative Creatures (Ge 외, "Creative Sketch Generation", ICLR 2021, https://github.com/facebookresearch/DoodlerGAN) | 새 낙서 10,100장 · 상상 동물 낙서 10,000장. 그린 사람이 단계마다 고른 부위 이름(body · head · wings · beak · legs · tail …)이 획에 붙어 있다. 저장소 README 의 Google Drive 에 raw_data.zip(652MB) | 코드는 MIT. **데이터 자체의 조건은 적혀 있지 않다**(README · 자료 안 ReadMe.txt, 2026-12-01 확인) | **비상업 실험으로 쓴다.** 부위 이름에서 날개형 학습 정답을 뽑는다(`tools/creative_birds.py`). 자료 · 뽑은 묶음(`trainset/wing_cb*`) · 그것으로 학습한 가중치는 이 저장소에 올리지 않는다. 운영에 올리기 전에 조건을 다시 확인한다 |
+| TU-Berlin (Eitz 외, 2012, https://cybertron.cg.tu-berlin.de/eitz/projects/classifysketch/) | 250종류 x 80장 = 2만 장. Quick, Draw! 보다 공들여 그린 낙서 | CC BY 4.0 | 아직 받지 못했다(2026-12-01 공식 페이지 · 미러 응답 없음). 다른 출처의 시험 그림으로 쓸 만하다 |
