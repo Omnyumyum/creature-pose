@@ -65,7 +65,9 @@ def run(form: str, name: str, port: str) -> None:
                 res["joints"] = {j["name"]: [j["x"], j["y"]] for j in a["joints"]}
                 sc = [j["score"] for j in a["joints"] if j.get("score") is not None]
                 res["score"] = round(sum(sc) / len(sc), 3) if sc else None
-                r = C.post("/render", {"request_id": a["request_id"], "joints": json.dumps(a["joints"]), "motion": C.MOTION, "sprite": "true"})
+                # CMP_NO_RENDER=1 이면 분석만 받는다(관절 점수만 잴 때. 렌더는 그림에 따라 몇 분씩 걸린다)
+                r = {"message": "렌더하지 않음(분석만)"} if os.environ.get("CMP_NO_RENDER") else C.post(
+                    "/render", {"request_id": a["request_id"], "joints": json.dumps(a["joints"]), "motion": C.MOTION, "sprite": "true"})
                 if "sprite" in r:
                     fr = C.frames(Image.open(io.BytesIO(base64.b64decode(r["sprite"]))).convert("RGBA"), r["sprite_cell"], r["sprite_frames"])
                     res["render"] = C.measure(fr)
