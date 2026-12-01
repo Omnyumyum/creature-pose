@@ -23,7 +23,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-ORDER = ["head", "b1", "b2", "b3", "b4", "b5", "b6", "tail"]
+JOINTS = int(sys.argv[sys.argv.index("--chain-joints") + 1]) if "--chain-joints" in sys.argv else 8      # 관절 수. 서비스는 8. 16 · 24 는 꼬인 그림 실험(2026-12-01, tools/chain_joints.py)
+ORDER = ["head"] + [f"b{i}" for i in range(1, JOINTS - 1)] + ["tail"]
 S = 448
 N = 160          # 가운데 선을 나누는 점 수
 
