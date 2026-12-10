@@ -43,3 +43,13 @@ python tools/form_labeler.py --form finned --qd fish,whale,shark,dolphin --per 6
 ## 모델 초안 (선택)
 
 `--draft <가중치 이름>` 을 주면 모델의 답이 깔려 있어 틀린 점만 고치면 된다. PyTorch · torchvision 과 가중치 파일(`models/<형태>_<이름>.pth`, 저장소에 없으니 따로 받는다)이 필요하다. 없으면 빼고 쓴다.
+
+## 찍은 정답으로 재생해 보기 (받는 쪽)
+
+찍은 관절 자리에서 그림이 실제로 어떻게 움직이는지, 지금 서비스 규칙과 나란히 본다. 로컬 AI 서버(형태 모델 스위치를 끈 것)가 떠 있어야 한다.
+
+```
+python render_failures/play_labels.py winged data/pool/winged/cb 8021
+```
+
+`render_failures/out/play_<형태>_<묶음>/index.html` 을 브라우저로 연다. 왼쪽 칸이 찍은 관절, 오른쪽 칸이 규칙이 찾은 관절이다. 정답 묶음을 새로 만들 때마다 돌린다.
